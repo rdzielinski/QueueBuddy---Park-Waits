@@ -110,6 +110,9 @@ EXPECTED JSON SCHEMA:
     public static func evaluate(_ context: RouteContext,
                                 client: (any AIChatProvider)? = nil) async -> RouteDecision? {
         guard AIProviderRegistry.currentIsConfigured() else { return nil }
+        // Background route checks never send anything to a cloud provider
+        // the user hasn't explicitly agreed to share with.
+        guard client != nil || AIProviderRegistry.currentHasSharingConsent() else { return nil }
 
         let resolvedClient = client ?? AIProviderRegistry.currentClient()
         let userMessage = buildUserMessage(from: context)

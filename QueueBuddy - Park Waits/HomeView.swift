@@ -462,6 +462,9 @@ struct HomeView: View {
                         .font(DB.mono(10))
                         .tracking(1.5)
                         .foregroundStyle(DB.muted)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                        .layoutPriority(1)
                     if let land = StaticData.attractionToLandMapping[attraction.id] {
                         Text("·").foregroundStyle(DB.dim)
                         Text(land.uppercased())

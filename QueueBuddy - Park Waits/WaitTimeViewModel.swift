@@ -68,6 +68,7 @@ class WaitTimeViewModel: ObservableObject {
     /// the BG refresh cadence so an active Live Activity stays current.
     private static let foregroundRefreshInterval: TimeInterval = 5 * 60
     private let api = ThemeParkAPI.shared
+    private var lastShortcutRoster: Int?
     /// Resolves to whichever AI provider the user has selected in
     /// Settings. Computed (not stored) so changing the active provider
     /// at runtime takes effect on the very next `.complete(...)` call
@@ -270,6 +271,16 @@ class WaitTimeViewModel: ObservableObject {
             )
         }
         WaitCacheStore.save(parks: snapshots)
+
+        // Tell Siri which parks and rides can be named in a phrase. Only
+        // when the roster changes; waits change every refresh.
+        let roster = snapshots.reduce(into: Hasher()) { h, p in
+            h.combine(p.id); p.attractions.forEach { h.combine($0.id) }
+        }.finalize()
+        if roster != lastShortcutRoster, snapshots.contains(where: { !$0.attractions.isEmpty }) {
+            lastShortcutRoster = roster
+            QueueBuddyShortcuts.updateAppShortcutParameters()
+        }
     }
 
     /// Refresh live waits for every park without resetting their attraction

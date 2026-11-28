@@ -134,7 +134,12 @@ struct ParksTab: View {
 
     var body: some View {
         GeometryReader { geo in
-            let wide = ParksLayout.isWide(geo.size)
+            // The keyboard shrinks geo.size; adding the bottom inset back
+            // keeps the layout from collapsing to one column mid-search.
+            let wide = ParksLayout.isWide(CGSize(
+                width: geo.size.width,
+                height: geo.size.height + geo.safeAreaInsets.bottom
+            ))
             let split = splitMode(in: geo)
             ParksSplitLayout(mode: split.mode, gutter: split.gutter) {
                 HomeView(searchText: $searchText, selectedTab: $selectedTab, path: $path)
@@ -156,6 +161,11 @@ struct ParksTab: View {
                 if count == 0 { lastPark = nil; lastAttraction = nil }
                 if count == 1, lastPark != nil { lastAttraction = nil }
             }
+            .onChange(of: detailPath) { _, newPath in
+                // Opening a ride inside the detail pane is a choice too:
+                // it should survive a fold and stop the location follow.
+                if !newPath.isEmpty { selectionIsExplicit = true }
+            }
             .onChange(of: viewModel.resortGroups.count) { _, _ in
                 if wide, selectedPark == nil { selectedPark = defaultPark }
             }
@@ -163,6 +173,7 @@ struct ParksTab: View {
                 // Location usually resolves after the first layout; follow
                 // it until the user picks a park themselves.
                 if wide, !selectionIsExplicit, let park = defaultPark, park.id != selectedPark?.id {
+                    detailPath = []
                     selectedPark = park
                 }
             }
@@ -264,6 +275,11 @@ struct ParksTab: View {
             detailPath = lastAttraction.map { [$0] } ?? []
             var t = Transaction(); t.disablesAnimations = true
             withTransaction(t) { path = NavigationPath() }
+        } else if selectedPark != nil {
+            // Came back with nothing open (the user backed out to the list
+            // while folded): don't re-push the old screen on the next fold.
+            detailPath = []
+            selectionIsExplicit = false
         }
         if selectedPark == nil {
             selectedPark = defaultPark

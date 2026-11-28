@@ -295,6 +295,27 @@ public enum AIProviderRegistry {
     /// True if the currently-selected provider is ready to use (has a
     /// key, or doesn't need one). Used by `RouteEvaluator` etc. to skip
     /// silently when there's nothing they can do.
+    // MARK: Third-party sharing consent (App Review 5.1.2(i))
+
+    private static func consentKey(for kind: AIProviderKind) -> String {
+        "ai.sharingConsent.\(kind.rawValue)"
+    }
+
+    /// Whether the user has agreed to send their questions and plan to this
+    /// provider. On-device Apple Intelligence shares nothing, so it never
+    /// needs asking.
+    public static func hasSharingConsent(for kind: AIProviderKind) -> Bool {
+        !kind.requiresAPIKey || UserDefaults.standard.bool(forKey: consentKey(for: kind))
+    }
+
+    public static func grantSharingConsent(for kind: AIProviderKind) {
+        UserDefaults.standard.set(true, forKey: consentKey(for: kind))
+    }
+
+    public static func currentHasSharingConsent() -> Bool {
+        hasSharingConsent(for: currentKind())
+    }
+
     public static func currentIsConfigured() -> Bool {
         let kind = currentKind()
         if !kind.requiresAPIKey { return true }

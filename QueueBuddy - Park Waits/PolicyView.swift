@@ -128,7 +128,7 @@ QueueBuddy does not collect, sell, or share your personal data. Almost everythin
 - The display name you enter during onboarding.
 - Your favorited attractions and per-attraction notification preferences.
 - Recent wait-time samples used to draw trend charts.
-- Your Anthropic API key, if you enable the AI assistant. The key is stored in the iOS Keychain and never leaves your device.
+- Your AI provider API key (Anthropic, OpenAI, or Google), if you enable the AI assistant with one of those providers. The key is stored in the iOS Keychain and is only ever sent to that provider to authenticate your requests.
 
 ## Location
 
@@ -140,7 +140,7 @@ QueueBuddy makes network requests to a small number of third-party services to d
 
 - Wait times, schedules, and Lightning Lane data come from themeparks.wiki and queue-times.com.
 - Weather comes from Open-Meteo.
-- The AI assistant sends prompts directly from your device to api.anthropic.com using your own API key.
+- The AI assistant is optional and off until you set it up. If you choose Anthropic Claude, OpenAI ChatGPT, or Google Gemini, QueueBuddy asks your permission first and then sends each question directly from your device to that provider using your own API key. Each request contains your question and earlier messages in the chat, current wait times for the parks you selected, your My Day plan, and the child height you entered in Settings (if any). It does not contain your name, location, or contacts. That provider handles the data under its own privacy policy. If you choose Apple Intelligence, everything is processed on your device and nothing is sent.
 - A small Cloudflare Worker relays APNs push tokens for Live Activity updates. The worker stores only the APNs token needed to deliver notifications you have opted into.
 
 ## Advertising
@@ -179,7 +179,7 @@ QueueBuddy is independent and is not affiliated with, endorsed by, sponsored by,
 
 ## AI Assistant
 
-The AI assistant feature uses Anthropic's Claude API and requires you to supply your own API key. You are responsible for any usage charges Anthropic bills against that key. AI responses can be wrong; do not rely on them for safety, medical, financial, or other consequential decisions.
+The AI assistant feature uses the provider you choose: on-device Apple Intelligence, or Anthropic Claude, OpenAI ChatGPT, or Google Gemini with your own API key. You are responsible for any usage charges that provider bills against your key. AI responses can be wrong; do not rely on them for safety, medical, financial, or other consequential decisions.
 
 ## No Warranty
 

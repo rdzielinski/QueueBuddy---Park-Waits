@@ -45,31 +45,63 @@ struct ParkEntity: AppEntity {
 }
 
 struct ParkQuery: EntityStringQuery {
+    /// Parks from the shared cache, or the built-in list before the first
+    /// sync (park ids and names never change), so Siri can resolve a park
+    /// name on a fresh install.
+    static func allParks() -> [ParkEntity] {
+        let cached = WaitCacheStore.loadParks()
+        if !cached.isEmpty { return cached.map { ParkEntity(id: $0.id, name: $0.name) } }
+        return StaticData.buildResortGroups().flatMap(\.parks).map { ParkEntity(id: $0.id, name: $0.name) }
+    }
+
     /// Lets Siri resolve a spoken park name ("Epic Universe", "Hollywood
-    /// Studios") to a park.
+    /// Studios") to a park. Whole-name matches win; single shared words
+    /// ("Kingdom", "Studios") are only used when nothing matches outright.
     func entities(matching string: String) async throws -> [ParkEntity] {
-        let needle = string.lowercased()
-        return WaitCacheStore.loadParks()
-            .filter { park in
-                let name = park.name.lowercased()
-                return name.contains(needle) || needle.contains(name)
-                    || needle.split(separator: " ").filter { $0.count > 3 }.contains { name.contains($0) }
-            }
-            .map { ParkEntity(id: $0.id, name: $0.name) }
+        let needle = string.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !needle.isEmpty else { return [] }
+        let parks = Self.allParks()
+        let direct = parks.filter {
+            let name = $0.name.lowercased()
+            return name.contains(needle) || needle.contains(name)
+        }
+        if !direct.isEmpty { return direct }
+        let words = needle.split(separator: " ").filter { $0.count > 3 }
+        guard !words.isEmpty else { return [] }
+        // Every spoken word must appear, so "Magic Kingdom" can't match
+        // Animal Kingdom.
+        return parks.filter { park in
+            let name = park.name.lowercased()
+            return words.allSatisfy { name.contains($0) }
+        }
     }
 
     func entities(for identifiers: [Int]) async throws -> [ParkEntity] {
-        WaitCacheStore.loadParks()
-            .filter { identifiers.contains($0.id) }
-            .map { ParkEntity(id: $0.id, name: $0.name) }
+        Self.allParks().filter { identifiers.contains($0.id) }
     }
 
     func suggestedEntities() async throws -> [ParkEntity] {
-        WaitCacheStore.loadParks().map { ParkEntity(id: $0.id, name: $0.name) }
+        Self.allParks()
     }
 }
 
-struct AttractionQuery: EntityQuery {
+struct AttractionQuery: EntityStringQuery {
+    private static func entity(_ a: WaitCacheStore.CachedAttraction, in park: WaitCacheStore.CachedPark) -> AttractionEntity {
+        AttractionEntity(id: a.id, name: a.name, parkName: park.name,
+                         waitMinutes: a.waitMinutes, isOpen: a.isOpen)
+    }
+
+    /// Lets Siri resolve a spoken ride name that isn't an exact suggestion.
+    func entities(matching string: String) async throws -> [AttractionEntity] {
+        let needle = string.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !needle.isEmpty else { return [] }
+        return WaitCacheStore.loadParks().flatMap { park in
+            park.attractions
+                .filter { $0.name.lowercased().contains(needle) }
+                .map { Self.entity($0, in: park) }
+        }
+    }
+
     func entities(for identifiers: [Int]) async throws -> [AttractionEntity] {
         let parks = WaitCacheStore.loadParks()
         var result: [AttractionEntity] = []
@@ -92,7 +124,9 @@ struct AttractionQuery: EntityQuery {
     func suggestedEntities() async throws -> [AttractionEntity] {
         let parks = WaitCacheStore.loadParks()
         return parks.flatMap { park in
-            park.attractions.prefix(8).map { a in
+            // Every ride, so any of them can be named in a Siri phrase
+            // (single-rider lanes would only add near-duplicate names).
+            park.attractions.filter { !$0.name.localizedCaseInsensitiveContains("single rider") }.map { a in
                 AttractionEntity(
                     id: a.id,
                     name: a.name,
@@ -168,41 +202,65 @@ enum IntentWaitData {
                 .map { ($0.id, $0.name) }
             : scoped.map { ($0.id, $0.name) }
 
-        let live: [Int: [Attraction]] = await withTaskGroup(of: (Int, [Attraction])?.self) { group in
+        // Siri gives an intent only a few seconds. Fetch every park at once
+        // under one deadline and fall back to the cache for any that miss it.
+        enum Fetched { case park(Int, [Attraction]), failed, deadline }
+        let live: [Int: [Attraction]] = await withTaskGroup(of: Fetched.self) { group in
             for park in parks {
                 group.addTask {
-                    guard let rides = try? await ThemeParkAPI.shared.fetchWaitTimes(for: park.id) else { return nil }
-                    return (park.id, rides)
+                    guard let rides = try? await ThemeParkAPI.shared.fetchWaitTimes(for: park.id) else { return .failed }
+                    return .park(park.id, rides)
                 }
             }
+            group.addTask {
+                try? await Task.sleep(for: .seconds(liveFetchDeadline))
+                return .deadline
+            }
             var out: [Int: [Attraction]] = [:]
-            for await result in group { if let (id, rides) = result { out[id] = rides } }
+            var pending = parks.count
+            loop: for await result in group {
+                switch result {
+                case .park(let id, let rides):
+                    out[id] = rides
+                    pending -= 1
+                case .failed:
+                    pending -= 1
+                case .deadline:
+                    break loop
+                }
+                if pending == 0 { break }
+            }
+            group.cancelAll()
             return out
         }
 
         var rides: [WaitDigest.Ride] = []
         for park in parks {
-            if let fresh = live[park.id] {
-                rides += fresh.map {
-                    WaitDigest.Ride(name: $0.name, parkId: park.id, parkName: park.name,
-                                    wait: $0.wait_time, isOpen: $0.is_open ?? true)
-                }
-            } else if let old = scoped.first(where: { $0.id == park.id }) {
-                rides += WaitDigest.fromCached([old]).rides
+            let fresh = (live[park.id] ?? []).map {
+                WaitDigest.Ride(name: $0.name, parkId: park.id, parkName: park.name,
+                                wait: $0.wait_time, isOpen: $0.is_open ?? true)
             }
+            // A failed fetch comes back as the static roster with no waits,
+            // so "no timed rides" means "use what we had", not "closed".
+            let cachedRides = scoped.first(where: { $0.id == park.id }).map { WaitDigest.fromCached([$0]).rides } ?? []
+            let freshHasWaits = fresh.contains { $0.isOpen && $0.wait != nil }
+            let cachedHasWaits = cachedRides.contains { $0.isOpen && $0.wait != nil }
+            rides += (freshHasWaits || !cachedHasWaits) ? (fresh.isEmpty ? cachedRides : fresh) : cachedRides
         }
         return WaitDigest(parks: parks, rides: rides)
     }
 
+    static let liveFetchDeadline: Double = 6
+
     static func scopeName(_ digest: WaitDigest, all: Bool) -> String {
-        if all { return "all parks" }
         let names = digest.parkOrder.map(\.name)
+        if all || names.isEmpty { return "all parks" }
         return names.count <= 2 ? names.joined(separator: " and ") : "\(names.count) parks"
     }
 
     static func spoken(_ ride: WaitDigest.Ride, withPark: Bool) -> String {
         let w = ride.wait ?? 0
-        let wait = w == 0 ? "a walk-on" : "\(w) minutes"
+        let wait = w == 0 ? "a walk-on" : "\(w) minute\(w == 1 ? "" : "s")"
         return withPark ? "\(ride.name) at \(ride.parkName), \(wait)" : "\(ride.name), \(wait)"
     }
 }
@@ -292,6 +350,12 @@ struct AskQueueBuddyIntent: AppIntent {
             return .result(value: line, dialog: IntentDialog(stringLiteral: line))
         }
 
+        guard AIProviderRegistry.currentHasSharingConsent() else {
+            let name = AIProviderRegistry.currentKind().shortName
+            let line = "Open QueueBuddy's Plan tab and ask one question there first, so you can choose whether to share questions with \(name)."
+            return .result(value: line, dialog: IntentDialog(stringLiteral: line))
+        }
+
         let ids = parks.flatMap { $0.isEmpty ? nil : Set($0.map(\.id)) }
         let digest = await IntentWaitData.digest(parkIds: ids)
         var context = "[Current Context]\nParks in scope: \(digest.parkOrder.map(\.name).joined(separator: ", ")). Only mention attractions from these parks, and name the park beside each one."
@@ -307,20 +371,36 @@ struct AskQueueBuddyIntent: AppIntent {
         """
 
         do {
-            let reply = try await AIProviderRegistry.currentClient().complete(
-                systemPrompt: system,
-                contextBlock: context,
-                history: [],
-                userMessage: question,
-                maxTokens: 300
-            )
+            // Keep the whole intent inside Siri's time limit: give the
+            // model 20 s, then say so rather than letting Siri fail blankly.
+            let userMessage = question
+            let reply = try await withThrowingTaskGroup(of: String?.self) { group in
+                group.addTask {
+                    try await AIProviderRegistry.currentClient().complete(
+                        systemPrompt: system,
+                        contextBlock: context,
+                        history: [],
+                        userMessage: userMessage,
+                        maxTokens: 300
+                    )
+                }
+                group.addTask {
+                    try? await Task.sleep(for: .seconds(20))
+                    return nil
+                }
+                let first = try await group.next() ?? nil
+                group.cancelAll()
+                guard let first else { throw AIProviderError.network(URLError(.timedOut)) }
+                return first
+            }
             let spoken = reply
                 .replacingOccurrences(of: "**", with: "")
                 .replacingOccurrences(of: "#", with: "")
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             return .result(value: spoken, dialog: IntentDialog(stringLiteral: spoken))
         } catch {
-            let line = "I couldn't reach the AI right now. \((error as? LocalizedError)?.errorDescription ?? "")"
+            let detail = (error as? LocalizedError)?.errorDescription
+            let line = ["I couldn't reach the AI right now.", detail].compactMap { $0 }.joined(separator: " ")
             return .result(value: line, dialog: IntentDialog(stringLiteral: line))
         }
     }

@@ -160,7 +160,11 @@ struct ParkMapView: View {
     /// the ride icon so crowded areas stay readable; zoomed in, they add
     /// the wait. Nil until the map reports its first camera.
     @State private var metresPerPoint: Double?
-    @State private var mapHeight: CGFloat = 400
+    @State private var mapSize = CGSize(width: 400, height: 400)
+    /// Last reported camera span, kept so a rotation or fold can
+    /// recompute the zoom without a camera move.
+    @State private var cameraSpan: MKCoordinateSpan?
+    @State private var cameraLatitude: Double = 28.4
 
     /// Map base layer: `.standard` flat street map vs `.hybrid` satellite
     /// imagery with park labels/roads. Persisted across launches and
@@ -218,8 +222,8 @@ struct ParkMapView: View {
                 // 1.4× padding keeps pins comfortably inside the
                 // viewport; floor prevents the camera collapsing on a
                 // park with very tightly-clustered pins.
-                let latDelta = max((maxLat - minLat) * 1.4, 0.015)
-                let lonDelta = max((maxLon - minLon) * 1.4, 0.015)
+                let latDelta = max((maxLat - minLat) * 1.4, 0.008)
+                let lonDelta = max((maxLon - minLon) * 1.4, 0.008)
                 span = MKCoordinateSpan(latitudeDelta: latDelta, longitudeDelta: lonDelta)
             } else {
                 center = fallbackCenter
@@ -410,10 +414,14 @@ struct ParkMapView: View {
         }
         .mapStyle(currentMapStyle)
         .onMapCameraChange(frequency: .onEnd) { context in
-            let metres = context.region.span.latitudeDelta * 111_000
-            metresPerPoint = metres / max(mapHeight, 1)
+            cameraSpan = context.region.span
+            cameraLatitude = context.region.center.latitude
+            updateZoom()
         }
-        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { mapHeight = $0 }
+        .onGeometryChange(for: CGSize.self) { $0.size } action: {
+            mapSize = $0
+            updateZoom()
+        }
         .animation(.easeInOut(duration: 0.2), value: showsPinDetail)
         .frame(minHeight: 400, maxHeight: .infinity)
         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
@@ -422,6 +430,15 @@ struct ParkMapView: View {
                 .stroke(DB.line, lineWidth: 1)
         )
         .padding(.horizontal)
+    }
+
+    /// MapKit fits the requested region to the view, so one axis shows
+    /// more ground than asked for; the tighter axis is the real zoom.
+    private func updateZoom() {
+        guard let span = cameraSpan else { return }
+        let vertical = span.latitudeDelta * 111_000 / max(mapSize.height, 1)
+        let horizontal = span.longitudeDelta * 111_000 * cos(cameraLatitude * .pi / 180) / max(mapSize.width, 1)
+        metresPerPoint = min(vertical, horizontal)
     }
 
     /// Below about 0.9 m/pt (one zoom step in from a whole park), pins are far
@@ -552,6 +569,7 @@ private struct AttractionPin: View {
         .shadow(color: ringColor.opacity(0.5), radius: 4)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibilityText)
+        .accessibilityAddTraits(.isButton)
     }
 
     private var accessibilityText: String {

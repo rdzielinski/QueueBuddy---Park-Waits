@@ -71,6 +71,7 @@ enum QBTab: Int, CaseIterable, Identifiable {
 struct MainTabView: View {
     @AppStorage(UserPreferences.Key.defaultTab) private var defaultTabRaw: Int = QBTab.parks.rawValue
     @State private var selectedTab: QBTab = .parks
+    @State private var didApplyDefaultTab = false
     @State private var searchText: String = ""
     @EnvironmentObject var viewModel: WaitTimeViewModel
 
@@ -86,7 +87,7 @@ struct MainTabView: View {
         // state across switches.
         TabView(selection: $selectedTab) {
             Tab(QBTab.parks.label, systemImage: QBTab.parks.systemImage, value: QBTab.parks) {
-                page {
+                page(.parks) {
                     ParksTab(
                         searchText: $searchText,
                         selectedTab: Binding(
@@ -97,42 +98,28 @@ struct MainTabView: View {
                 }
             }
             Tab(QBTab.map.label, systemImage: QBTab.map.systemImage, value: QBTab.map) {
-                page { MapTabView() }
+                page(.map) { MapTabView() }
             }
             Tab(QBTab.favorites.label, systemImage: QBTab.favorites.systemImage, value: QBTab.favorites) {
-                page { FavoritedAttractionsView(searchText: $searchText).readableWidth() }
+                page(.favorites) { FavoritedAttractionsView(searchText: $searchText).readableWidth() }
             }
             Tab(QBTab.alerts.label, systemImage: QBTab.alerts.systemImage, value: QBTab.alerts) {
-                page { NotificationListView().readableWidth() }
+                page(.alerts) { NotificationListView().readableWidth() }
             }
             Tab(QBTab.plan.label, systemImage: QBTab.plan.systemImage, value: QBTab.plan) {
-                page { AIPlaygroundView().readableWidth() }
+                page(.plan) { AIPlaygroundView().readableWidth() }
             }
         }
         .tabViewStyle(.sidebarAdaptable)
         .tint(accent)
-        .animation(.easeInOut(duration: 0.25), value: viewModel.activeParkId)
-        .overlay(alignment: .top) {
-            // Reroute banner overlay — anchored at top, hidden when the
-            // routing engine hasn't fired or the user has dismissed.
-            VStack {
-                if let decision = viewModel.latestRouteDecision,
-                   let pid = viewModel.latestRouteDecisionParkId {
-                    RouteBanner(
-                        decision: decision,
-                        parkId: pid,
-                        parkName: parkName(for: pid),
-                        onDismiss: { viewModel.acknowledgeRouteDecision() }
-                    )
-                    .transition(.move(edge: .top).combined(with: .opacity))
-                }
-            }
-            .animation(.easeInOut(duration: 0.25), value: viewModel.latestRouteDecision?.id)
-        }
         .preferredColorScheme(.dark)
         .onAppear {
             // Honor the saved "launch on" preference, falling back to
             // Parks when the persisted value isn't a valid tab.
+            // Once per launch: the tab view can re-appear (fold, scene
+            // move) and must not yank the user back to the launch tab.
+            guard !didApplyDefaultTab else { return }
+            didApplyDefaultTab = true
             selectedTab = QBTab(rawValue: defaultTabRaw) ?? .parks
         }
         .onReceive(NotificationCenter.default.publisher(for: .openMapTab)) { notif in
@@ -140,13 +127,32 @@ struct MainTabView: View {
         }
     }
 
-    /// Shared chrome for every tab: app background and the ad slot, which
-    /// sits above the tab bar and pushes scroll content up with it.
-    private func page<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+    /// Shared chrome for every tab: app background, the reroute banner at
+    /// the top of the content (below the iPad's top tab bar), and the ad
+    /// slot, which sits above the tab bar and pushes scroll content up.
+    private func page<Content: View>(_ tab: QBTab, @ViewBuilder _ content: () -> Content) -> some View {
         content()
             .environmentObject(viewModel)
-            .safeAreaInset(edge: .bottom, spacing: 0) { BottomAdBanner() }
+            .overlay(alignment: .top) { routeBanner }
+            .safeAreaInset(edge: .bottom, spacing: 0) { BottomAdBanner(isActive: selectedTab == tab) }
             .background(DB.bg.ignoresSafeArea())
+    }
+
+    /// Hidden until the routing engine fires; gone once dismissed.
+    private var routeBanner: some View {
+        VStack {
+            if let decision = viewModel.latestRouteDecision,
+               let pid = viewModel.latestRouteDecisionParkId {
+                RouteBanner(
+                    decision: decision,
+                    parkId: pid,
+                    parkName: parkName(for: pid),
+                    onDismiss: { viewModel.acknowledgeRouteDecision() }
+                )
+                .transition(.move(edge: .top).combined(with: .opacity))
+            }
+        }
+        .animation(.easeInOut(duration: 0.25), value: viewModel.latestRouteDecision?.id)
     }
 
     private func parkName(for parkId: Int) -> String {

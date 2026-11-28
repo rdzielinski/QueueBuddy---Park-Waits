@@ -17,6 +17,11 @@ import GoogleMobileAds
 /// and centers it horizontally. Mirrors the AdBannerContainerView
 /// pattern from VillagesRemake, which has been stable in production.
 struct BottomAdBanner: View {
+    /// Only the visible tab hosts the banner. Every tab reserves the same
+    /// 50pt so layouts match, but there is one ad view (and one web view)
+    /// for the whole app, not one per visited tab.
+    var isActive = true
+
     /// Screenshot runs (`scripts/screenshots.sh`) launch with `-screenshots`
     /// so App Store captures never show the test-mode ad slot.
     private var isScreenshotRun: Bool {
@@ -25,7 +30,13 @@ struct BottomAdBanner: View {
 
     var body: some View {
         if AdConfig.adsEnabled && !isScreenshotRun {
-            AdBannerRepresentable(adUnitID: AdConfig.bannerUnitID)
+            Group {
+                if isActive {
+                    AdBannerRepresentable(adUnitID: AdConfig.bannerUnitID)
+                } else {
+                    Color.clear
+                }
+            }
                 .frame(width: 320, height: 50)
                 .frame(maxWidth: .infinity)
                 .background(DB.bg)
@@ -36,19 +47,33 @@ struct BottomAdBanner: View {
 private struct AdBannerRepresentable: UIViewRepresentable {
     let adUnitID: String
 
-    func makeCoordinator() -> Coordinator {
-        Coordinator()
+    /// The single banner and its delegate, shared by every host so a tab
+    /// switch moves the loaded ad instead of requesting a new one.
+    private static var sharedBanner: BannerView?
+    private static let sharedCoordinator = BannerDelegate()
+
+    func makeUIView(context: Context) -> UIView {
+        UIView(frame: CGRect(x: 0, y: 0, width: 320, height: 50))
     }
 
-    func makeUIView(context: Context) -> BannerView {
-        let banner = BannerView(adSize: AdSizeBanner)
-        banner.adUnitID = adUnitID
-        banner.delegate = context.coordinator
-        context.coordinator.bannerView = banner
-        return banner
-    }
+    func updateUIView(_ host: UIView, context: Context) {
+        let banner: BannerView
+        if let existing = Self.sharedBanner {
+            banner = existing
+        } else {
+            banner = BannerView(adSize: AdSizeBanner)
+            banner.adUnitID = adUnitID
+            banner.delegate = Self.sharedCoordinator
+            Self.sharedCoordinator.bannerView = banner
+            Self.sharedBanner = banner
+        }
+        if banner.superview !== host {
+            banner.frame = host.bounds
+            banner.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            host.addSubview(banner)   // also removes it from the previous tab's host
+        }
+        let coordinator = Self.sharedCoordinator
 
-    func updateUIView(_ banner: BannerView, context: Context) {
         // Set rootViewController lazily — on first updateUIView the key
         // window isn't always attached yet.
         if banner.rootViewController == nil {
@@ -59,8 +84,8 @@ private struct AdBannerRepresentable: UIViewRepresentable {
         // `.load()` again, every load spawns a fresh WKWebView, and a
         // handful of those is enough for jetsam to kill the process
         // with signal 9.
-        if banner.rootViewController != nil && !context.coordinator.hasLoadedOnce {
-            context.coordinator.hasLoadedOnce = true
+        if banner.rootViewController != nil && !coordinator.hasLoadedOnce {
+            coordinator.hasLoadedOnce = true
             banner.load(Self.nonPersonalizedRequest())
         }
     }
@@ -84,7 +109,7 @@ private struct AdBannerRepresentable: UIViewRepresentable {
             .rootViewController
     }
 
-    final class Coordinator: NSObject, BannerViewDelegate {
+    final class BannerDelegate: NSObject, BannerViewDelegate {
         weak var bannerView: BannerView?
         var hasLoadedOnce = false
 
@@ -108,6 +133,7 @@ private struct AdBannerRepresentable: UIViewRepresentable {
 /// Fallback used until the Google Mobile Ads package is added. Takes no
 /// space so layouts are unaffected.
 struct BottomAdBanner: View {
+    var isActive = true
     var body: some View { EmptyView() }
 }
 

@@ -44,7 +44,7 @@
   <ul>
     <li>Wait times, schedules, and Lightning Lane data come from themeparks.wiki and queue-times.com.</li>
     <li>Weather comes from Open-Meteo.</li>
-    <li>The AI assistant sends prompts directly from your device to your chosen AI provider (such as Anthropic, OpenAI, or Google) using your own API key.</li>
+    <li>The AI assistant is optional and off until you set it up. If you choose Anthropic Claude, OpenAI ChatGPT, or Google Gemini, QueueBuddy asks your permission first and then sends each question directly from your device to that provider using your own API key. Each request contains your question and earlier messages in the chat, current wait times for the parks you selected, your My Day plan, and the child height you entered in Settings (if any). It does not contain your name, location, or contacts. That provider handles the data under its own privacy policy. If you choose Apple Intelligence, everything is processed on your device and nothing is sent.</li>
     <li>A small Cloudflare Worker relays APNs push tokens for Live Activity updates. The worker stores only the APNs token needed to deliver notifications you have opted into.</li>
   </ul>
 

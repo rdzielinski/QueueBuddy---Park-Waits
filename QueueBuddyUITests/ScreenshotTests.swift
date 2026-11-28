@@ -158,8 +158,10 @@ final class ScreenshotTests: XCTestCase {
     /// Native tab bar items are labelled with the tab's title ("Parks").
     private func tabButton(_ name: String) -> XCUIElement {
         let title = name.prefix(1).uppercased() + name.dropFirst()
-        let inBar = app.tabBars.buttons[title]
-        return inBar.exists ? inBar : app.buttons[title].firstMatch
+        // The iPad's top bar can expose an item twice (bar + sidebar), so
+        // take the first; wait briefly before falling back to any button.
+        let inBar = app.tabBars.buttons[title].firstMatch
+        return inBar.waitForExistence(timeout: 3) ? inBar : app.buttons[title].firstMatch
     }
 
     private func tapTab(_ name: String) {

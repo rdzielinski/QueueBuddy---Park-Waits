@@ -11,6 +11,8 @@ struct AIPlaygroundView: View {
     /// guest's park on first appear), "all", or comma-separated park ids.
     @AppStorage("planParkScope") private var parkScopeRaw: String = ""
     @State private var showSettings: Bool = false
+    /// A question held back until the user agrees to share with the provider.
+    @State private var pendingConsentQuery: String?
     @State private var addedMessageIDs: Set<UUID> = []
     @State private var parkDayActivityRunning: Bool = false
     @FocusState private var isTextFieldFocused: Bool
@@ -19,7 +21,15 @@ struct AIPlaygroundView: View {
 
     /// nil means every park.
     private var scopeIds: Set<Int>? {
-        guard !parkScopeRaw.isEmpty, parkScopeRaw != "all" else { return nil }
+        if parkScopeRaw.isEmpty {
+            // Nothing chosen yet: the saved favorite park, else the park
+            // being browsed, else every park. Not stored, so it keeps
+            // following those until the user picks.
+            if preferredParkId != 0 { return [preferredParkId] }
+            if let id = viewModel.activeParkId { return [id] }
+            return nil
+        }
+        guard parkScopeRaw != "all" else { return nil }
         let ids = Set(parkScopeRaw.split(separator: ",").compactMap { Int($0) })
         return ids.isEmpty ? nil : ids
     }
@@ -120,14 +130,27 @@ struct AIPlaygroundView: View {
             .sheet(isPresented: $showSettings) {
                 AIKeySettingsView()
             }
-            .onAppear {
-                if parkScopeRaw.isEmpty {
-                    // First visit: the user's saved favorite, then the park
-                    // they're in, else every park.
-                    if preferredParkId != 0 { parkScopeRaw = "\(preferredParkId)" }
-                    else if let id = viewModel.activeParkId { parkScopeRaw = "\(id)" }
-                    else { parkScopeRaw = "all" }
+            .alert(
+                "Send to \(currentProvider.shortName)?",
+                isPresented: Binding(
+                    get: { pendingConsentQuery != nil },
+                    set: { if !$0 { pendingConsentQuery = nil } }
+                ),
+                presenting: pendingConsentQuery
+            ) { held in
+                Button("Allow") {
+                    AIProviderRegistry.grantSharingConsent(for: currentProvider)
+                    pendingConsentQuery = nil
+                    send(held)
                 }
+                Button("Not Now", role: .cancel) {
+                    query = held
+                    pendingConsentQuery = nil
+                }
+            } message: { _ in
+                Text("To answer, QueueBuddy sends your questions to \(currentProvider.displayName) using your API key, along with current wait times, your My Day plan, and the child height from Settings if you set one. \(currentProvider.displayName) handles that data under its own privacy policy. Your name and location are not sent.")
+            }
+            .onAppear {
                 syncParkDayActivityState()
             }
             .onChange(of: parkScopeRaw) { _, _ in
@@ -148,7 +171,7 @@ struct AIPlaygroundView: View {
     private var header: some View {
         HStack(alignment: .top) {
             VStack(alignment: .leading, spacing: 6) {
-                MonoLabel(text: "Powered by \(currentProvider.shortName)", color: DB.muted)
+                MonoLabel(text: hasAPIKey ? "Powered by \(currentProvider.shortName)" : "AI assistant", color: DB.muted)
                 HStack(alignment: .firstTextBaseline, spacing: 2) {
                     Text("Plan")
                         .font(DB.displayTitle(34))
@@ -682,8 +705,17 @@ struct AIPlaygroundView: View {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         isTextFieldFocused = false
-        let sendText = trimmed
         query = ""
+        // First question to a cloud provider: ask before anything leaves
+        // the device (App Review 5.1.2(i)).
+        guard AIProviderRegistry.hasSharingConsent(for: currentProvider) else {
+            pendingConsentQuery = trimmed
+            return
+        }
+        send(trimmed)
+    }
+
+    private func send(_ sendText: String) {
         let height: Int? = childHeightInches > 0 ? childHeightInches : nil
         Task {
             await viewModel.fetchAIResponse(
