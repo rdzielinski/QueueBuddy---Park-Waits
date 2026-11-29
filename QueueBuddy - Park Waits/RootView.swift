@@ -133,6 +133,14 @@ struct MainTabView: View {
     private func page<Content: View>(_ tab: QBTab, @ViewBuilder _ content: () -> Content) -> some View {
         content()
             .environmentObject(viewModel)
+            // Nav bars are hidden, so give the status bar (and the iPad's
+            // floating tab bar) a solid backing instead of letting rows
+            // scroll underneath the clock.
+            .overlay(alignment: .top) {
+                Color.clear.frame(height: 0)
+                    .background(DB.bg.ignoresSafeArea(edges: .top))
+                    .accessibilityHidden(true)
+            }
             .overlay(alignment: .top) { routeBanner }
             .safeAreaInset(edge: .bottom, spacing: 0) { BottomAdBanner(isActive: selectedTab == tab) }
             .background(DB.bg.ignoresSafeArea())

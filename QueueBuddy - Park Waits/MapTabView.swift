@@ -74,6 +74,7 @@ struct MapTabView: View {
                 // The ad slot and tab bar inset the safe area themselves.
                 .padding(.bottom, 8)
             }
+            .toolbar(.hidden, for: .navigationBar)
             .onAppear { ensureSelectedParkIsValid() }
             .onChange(of: allParks.map(\.id)) { _, _ in
                 ensureSelectedParkIsValid()
