@@ -79,7 +79,8 @@ struct StaticData {
     /// strip trademark/punctuation noise, fold smart quotes/dashes, and
     /// collapse whitespace. Stable across queue-times and ThemeParks.wiki.
     static func normalizeAttractionName(_ name: String) -> String {
-        var s = name.lowercased()
+        // Fold accents too ("Palais du Cinéma" vs "Palais du Cinema").
+        var s = name.folding(options: .diacriticInsensitive, locale: nil).lowercased()
         // Drop trademark/copyright marks.
         for marker in ["™", "®", "©"] { s = s.replacingOccurrences(of: marker, with: "") }
         // Fold smart punctuation to ASCII equivalents.
@@ -104,6 +105,41 @@ struct StaticData {
     static func internalAttractionId(forName name: String) -> Int? {
         normalizedNameIndex[normalizeAttractionName(name)]
     }
+
+    /// ThemeParks.wiki entity UUID → internal int ID. A single-rider lane
+    /// shares its ride's UUID, so the ride itself wins.
+    private static let tpwUuidIndex: [String: Int] = {
+        var index: [String: Int] = [:]
+        var isLane: [String: Bool] = [:]
+        for (id, details) in getAttractionDetails() {
+            guard let uuid = details.tpwUuid?.lowercased() else { continue }
+            let lane = details.name.localizedCaseInsensitiveContains("single rider")
+            if let existing = index[uuid] {
+                let existingIsLane = isLane[uuid] ?? false
+                if existingIsLane == lane ? existing < id : lane { continue }
+            }
+            index[uuid] = id
+            isLane[uuid] = lane
+        }
+        return index
+    }()
+
+    /// Resolve a live ThemeParks.wiki entity to an internal ID: by name
+    /// first, then by entity UUID. The UUID is what keeps a ride matched
+    /// while it runs under a seasonal overlay name ("Jingle Cruise",
+    /// "Living with the Land – Glimmering Greenhouses").
+    static func internalAttractionId(forName name: String, tpwUuid: String?) -> Int? {
+        if let id = internalAttractionId(forName: name) { return id }
+        guard let tpwUuid else { return nil }
+        return tpwUuidIndex[tpwUuid.lowercased()]
+    }
+
+    /// The catalog's year-round name for an attraction.
+    static func catalogName(forAttractionId id: Int) -> String? {
+        catalogNames[id]
+    }
+
+    private static let catalogNames: [Int: String] = getAttractionDetails().mapValues(\.name)
 
     /// Approximate year-round operating hours per park (open/close in 24h local time).
     /// These are sensible defaults; real hours vary daily — pull from the queue-times

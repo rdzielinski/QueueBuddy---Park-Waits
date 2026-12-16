@@ -1371,7 +1371,7 @@
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "QueueBuddy - Park Waits/Info.plist";
-				INFOPLIST_KEY_CFBundleDisplayName = "QueueBuddy - Park Waits";
+				INFOPLIST_KEY_CFBundleDisplayName = QueueBuddy;
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.travel";
 				INFOPLIST_KEY_NSLocationWhenInUseUsageDescription = "QueueBuddy uses your location to detect when you arrive at a park and to show wait times for the closest attractions. Your location stays on this device.";
@@ -1410,7 +1410,7 @@
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "QueueBuddy - Park Waits/Info.plist";
-				INFOPLIST_KEY_CFBundleDisplayName = "QueueBuddy - Park Waits";
+				INFOPLIST_KEY_CFBundleDisplayName = QueueBuddy;
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.travel";
 				INFOPLIST_KEY_NSLocationWhenInUseUsageDescription = "QueueBuddy uses your location to detect when you arrive at a park and to show wait times for the closest attractions. Your location stays on this device.";

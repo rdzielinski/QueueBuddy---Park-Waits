@@ -75,11 +75,15 @@ final class ThemeParksWikiClient {
         attractions.reserveCapacity(decoded.liveData.count)
         let nowISO = ISO8601DateFormatter().string(from: Date())
 
+        var seenIds = Set<Int>()
         for entity in decoded.liveData where entity.entityType == "ATTRACTION" {
             // Resolve to our internal int ID so favorites/notifications/lands
-            // continue to work. Skip if we don't know this attraction yet —
-            // surfacing it with a synthetic ID would only be half-functional.
-            guard let internalId = StaticData.internalAttractionId(forName: entity.name) else {
+            // continue to work: by name, then by entity UUID so a seasonal
+            // overlay name still lands on its ride and shows the live name.
+            // Skip if we don't know this attraction yet — surfacing it with
+            // a synthetic ID would only be half-functional.
+            guard let internalId = StaticData.internalAttractionId(forName: entity.name, tpwUuid: entity.id),
+                  seenIds.insert(internalId).inserted else {
                 #if DEBUG
                 dprint("⚠️ ThemeParks.wiki attraction not in static catalog, skipping: \(entity.name)")
                 #endif

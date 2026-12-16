@@ -11,6 +11,20 @@ import Testing
 
 struct QueueBuddyTests {
 
+    @Test func overlayNamesResolveToTheirRide() {
+        // Renamed for the season: no name match, so the entity UUID decides.
+        let land = StaticData.themeparksWikiUuid(for: 156)
+        #expect(land != nil)
+        #expect(StaticData.internalAttractionId(forName: "Living with the Land – Glimmering Greenhouses", tpwUuid: land) == 156)
+        #expect(StaticData.internalAttractionId(forName: "Jingle Cruise", tpwUuid: StaticData.themeparksWikiUuid(for: 134)) == 134)
+        // Accents don't break a name match.
+        #expect(StaticData.internalAttractionId(forName: "Palais du Cinéma") == 13779)
+        // A ride and its single-rider lane share a UUID: the ride wins.
+        #expect(StaticData.internalAttractionId(forName: "Renamed Test Track", tpwUuid: StaticData.themeparksWikiUuid(for: 10900)) == 160)
+        // Unknown name and UUID stays unmatched.
+        #expect(StaticData.internalAttractionId(forName: "Nope", tpwUuid: "00000000-0000-0000-0000-000000000000") == nil)
+    }
+
     @Test func attractionWaitDisplayHandlesClosedWalkOnAndUnknown() {
         let closed = Attraction(
             id: 1,

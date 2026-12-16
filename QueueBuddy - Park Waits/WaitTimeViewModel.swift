@@ -387,6 +387,12 @@ class WaitTimeViewModel: ObservableObject {
             var staticMap = Dictionary(uniqueKeysWithValues: staticAttractions.map { ($0.id, $0) })
             for live in attractions {
                 if var staticAttr = staticMap[live.id] {
+                    // A seasonal overlay runs under its own name ("Jingle
+                    // Cruise"): show what the park is calling it today.
+                    // Trademark marks and accents alone don't count.
+                    if StaticData.normalizeAttractionName(live.name) != StaticData.normalizeAttractionName(staticAttr.name) {
+                        staticAttr.name = live.name
+                    }
                     staticAttr.wait_time = live.wait_time
                     staticAttr.is_open = live.is_open
                     staticAttr.status = live.status

@@ -26,7 +26,14 @@ struct AttractionEntity: AppEntity {
         } else {
             subtitle = parkName
         }
-        return DisplayRepresentation(title: "\(name)", subtitle: "\(subtitle)")
+        // A ride under a seasonal overlay name still answers to its
+        // year-round one ("Jungle Cruise" for "Jingle Cruise").
+        var synonyms: [LocalizedStringResource] = []
+        if let usual = StaticData.catalogName(forAttractionId: id),
+           StaticData.normalizeAttractionName(usual) != StaticData.normalizeAttractionName(name) {
+            synonyms.append(LocalizedStringResource(stringLiteral: usual))
+        }
+        return DisplayRepresentation(title: "\(name)", subtitle: "\(subtitle)", synonyms: synonyms)
     }
 }
 
@@ -40,7 +47,27 @@ struct ParkEntity: AppEntity {
     let name: String
 
     var displayRepresentation: DisplayRepresentation {
-        DisplayRepresentation(title: "\(name)")
+        DisplayRepresentation(title: "\(name)", synonyms: Self.spokenNames(for: name))
+    }
+
+    /// What people actually say: "Magic Kingdom", "Hollywood Studios",
+    /// "Islands of Adventure". Siri matches a phrase's park against the
+    /// title and these.
+    static func spokenNames(for name: String) -> [LocalizedStringResource] {
+        var short = name
+        for prefix in ["Disney's ", "Universal's "] where short.hasPrefix(prefix) {
+            short.removeFirst(prefix.count)
+        }
+        if short.hasSuffix(" Park") { short.removeLast(" Park".count) }
+        var out: [String] = short == name ? [] : [short]
+        switch short {
+        case "Universal Studios Florida": out += ["Universal Studios", "Universal"]
+        case "Epic Universe": out += ["Epic"]
+        case "Islands of Adventure": out += ["Islands"]
+        case "EPCOT": out += ["Epcot Center"]
+        default: break
+        }
+        return out.map { LocalizedStringResource(stringLiteral: $0) }
     }
 }
 
@@ -97,7 +124,10 @@ struct AttractionQuery: EntityStringQuery {
         guard !needle.isEmpty else { return [] }
         return WaitCacheStore.loadParks().flatMap { park in
             park.attractions
-                .filter { $0.name.lowercased().contains(needle) }
+                .filter {
+                    $0.name.lowercased().contains(needle)
+                        || (StaticData.catalogName(forAttractionId: $0.id)?.lowercased().contains(needle) ?? false)
+                }
                 .map { Self.entity($0, in: park) }
         }
     }
@@ -154,11 +184,13 @@ struct CheckWaitIntent: AppIntent {
     }
 
     func perform() async throws -> some IntentResult & ProvidesDialog & ReturnsValue<String> {
-        guard let attraction else {
-            return .result(
-                value: "No attraction selected.",
-                dialog: IntentDialog("Which attraction should I check?")
-            )
+        // Ask and wait for the answer; a plain dialog here would end the
+        // shortcut and hand the reply to general Siri.
+        let attraction: AttractionEntity
+        if let chosen = self.attraction {
+            attraction = chosen
+        } else {
+            attraction = try await $attraction.requestValue("Which attraction should I check?")
         }
 
         guard let data = WaitCacheStore.loadAttraction(id: attraction.id) else {
@@ -424,6 +456,8 @@ struct QueueBuddyShortcuts: AppShortcutsProvider {
             intent: ShortestWaitsIntent(),
             phrases: [
                 "Shortest waits at \(\.$park) in \(.applicationName)",
+                "Shortest wait times at \(\.$park) in \(.applicationName)",
+                "What's the shortest wait at \(\.$park) in \(.applicationName)?",
                 "What's short at \(\.$park) in \(.applicationName)?",
                 "What's the shortest wait in \(.applicationName)?",
                 "Shortest waits in \(.applicationName)"
@@ -437,7 +471,8 @@ struct QueueBuddyShortcuts: AppShortcutsProvider {
                 "What's the longest wait in \(.applicationName)?",
                 "Longest waits in \(.applicationName)",
                 "What's the longest wait at \(\.$park) in \(.applicationName)?",
-                "Longest waits at \(\.$park) in \(.applicationName)"
+                "Longest waits at \(\.$park) in \(.applicationName)",
+                "Longest wait times at \(\.$park) in \(.applicationName)"
             ],
             shortTitle: "Longest Waits",
             systemImageName: "arrow.up.right"
