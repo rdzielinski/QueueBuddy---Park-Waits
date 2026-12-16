@@ -142,6 +142,7 @@ struct MainTabView: View {
                     .accessibilityHidden(true)
             }
             .overlay(alignment: .top) { routeBanner }
+            .railGlance()
             .safeAreaInset(edge: .bottom, spacing: 0) { BottomAdBanner(isActive: selectedTab == tab) }
             .background(DB.bg.ignoresSafeArea())
     }
