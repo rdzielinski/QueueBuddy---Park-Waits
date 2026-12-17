@@ -6,11 +6,14 @@
   "scripts": {
     "deploy": "wrangler deploy",
     "dev": "wrangler dev --local",
+    "test": "vitest run",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
     "tail": "wrangler tail"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^4.20260101.0",
-    "typescript": "^5.5.0",
-    "wrangler": "^3.80.0"
+    "typescript": "^6.0.3",
+    "vitest": "^4.1.9",
+    "wrangler": "^4.102.0"
   }
 }

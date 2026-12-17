@@ -1,7 +1,10 @@
 import { Storage } from "./storage";
 import { fetchPark, type LiveAttraction } from "./themeparks";
 import { sendLiveActivityUpdate, type ApnsEnv } from "./apns";
-import { sampleAllParks, queryHistory } from "./history";
+import {
+  sampleAllParks, queryHistory, resolveEntityId, readUsage,
+  DEFAULT_DAILY_WRITE_BUDGET, RANGE_SECONDS, type HistoryRange,
+} from "./history";
 import type { ContentState, RegisteredActivity } from "./types";
 
 /**
@@ -13,7 +16,10 @@ import type { ContentState, RegisteredActivity } from "./types";
  *     POST /register   { attractionId, parkUUID, pushToken, activityId,
  *                        attractionName, parkAccentHex, startedAt }
  *     POST /unregister { pushToken }
+ *     GET  /history?id=<entity>&range=day|week|month
  *     GET  /health
+ *
+ *   Cron (every 10 minutes): sample running rides into D1 history.
  *
  *   Cron (every minute):
  *     1. List active push tokens from KV
@@ -23,9 +29,51 @@ import type { ContentState, RegisteredActivity } from "./types";
  *     4. Drop tokens that APNs reports as expired (410 Gone)
  */
 
+/** Workers Rate Limiting binding. Counts live at the edge, not in KV. */
+interface RateLimiter {
+  limit(options: { key: string }): Promise<{ success: boolean }>;
+}
+
 export interface Env extends ApnsEnv {
   PUSH_KV: KVNamespace;
   HISTORY_DB: D1Database;
+  DEBUG_TOKEN?: string;
+  /** Optional so local dev and tests run without the bindings. */
+  REGISTER_LIMITER?: RateLimiter;
+  HISTORY_LIMITER?: RateLimiter;
+  /** "off" pauses the history sampler without a code change. */
+  HISTORY_SAMPLING?: string;
+  /** Rows the sampler may write per UTC day before it stops itself. */
+  HISTORY_DAILY_WRITE_BUDGET?: string;
+}
+
+/** The every-10-minutes history cron, as written in wrangler.toml. */
+const HISTORY_CRON = "*/10 * * * *";
+
+/**
+ * How long a /history answer may be reused. Workers Cache honours this,
+ * so a repeat request for the same ride and range is answered at the
+ * edge without running the Worker or touching D1. The app also sends a
+ * stable URL (no timestamps) so those hits actually land.
+ */
+const HISTORY_CACHE_SECONDS: Record<HistoryRange, number> = {
+  day: 300,
+  week: 1800,
+  month: 3600,
+};
+
+/**
+ * Workers Cache stores any 200 for hours unless told otherwise, so every
+ * GET response states its own cache policy.
+ */
+function json(body: unknown, init: { status?: number; cacheSeconds?: number } = {}): Response {
+  const cache = init.cacheSeconds && init.cacheSeconds > 0
+    ? `public, max-age=${init.cacheSeconds}`
+    : "no-store";
+  return Response.json(body, {
+    status: init.status ?? 200,
+    headers: { "Cache-Control": cache },
+  });
 }
 
 export default {
@@ -35,35 +83,39 @@ export default {
     const storage = new Storage(env.PUSH_KV);
 
     if (request.method === "GET" && url.pathname === "/health") {
-      return Response.json({ ok: true });
+      return handleHealth(env);
     }
     if (request.method === "GET" && url.pathname === "/debug") {
-      // Dev-only sanity check: dumps all active activities so we can
-      // verify register actually persisted what we expected. Public —
-      // no PII, just push tokens + ride names + timestamps.
+      if (!authorizedDebug(request, env)) {
+        return new Response("Unauthorized", { status: 401, headers: { "Cache-Control": "no-store" } });
+      }
       const activities = await storage.listActivities();
-      return Response.json({ count: activities.length, activities });
+      return json({ count: activities.length, activities });
     }
     if (request.method === "POST" && url.pathname === "/register") {
+      const limited = await rateLimit(request, env.REGISTER_LIMITER);
+      if (limited) return limited;
       return handleRegister(request, storage);
     }
     if (request.method === "POST" && url.pathname === "/unregister") {
       return handleUnregister(request, storage);
     }
     if (request.method === "GET" && url.pathname === "/history") {
+      const limited = await rateLimit(request, env.HISTORY_LIMITER);
+      if (limited) return limited;
       return handleHistory(url, env);
     }
-    return new Response("Not found", { status: 404 });
+    return new Response("Not found", { status: 404, headers: { "Cache-Control": "no-store" } });
   },
 
   // ----- Cron -----
   async scheduled(event: ScheduledEvent, env: Env, ctx: ExecutionContext): Promise<void> {
     // Two crons share this handler; dispatch on the schedule string.
-    //   "* * * * *"   — push fan-out, every minute
-    //   "*/5 * * * *" — sample all parks into D1 history
-    // Both fire on the same minute every 5 minutes; that's fine, the
+    //   "* * * * *"    — push fan-out, every minute
+    //   "*/10 * * * *" — sample running rides into D1 history
+    // Both fire on the same minute every 10 minutes; that's fine, the
     // jobs are independent and run concurrently inside waitUntil.
-    if (event.cron === "*/5 * * * *") {
+    if (event.cron === HISTORY_CRON) {
       ctx.waitUntil(runHistoryTick(env));
     } else {
       ctx.waitUntil(runCronTick(env));
@@ -116,35 +168,136 @@ async function handleUnregister(request: Request, storage: Storage): Promise<Res
 }
 
 /**
- * GET /history?name=<encoded>&since=<unixSeconds>&limit=<n>
+ * GET /history?id=<entity>&range=day|week|month
  *
- * Returns a chronological sample list (oldest first) for one attraction.
- * The iOS app calls this when its on-device 24h ring buffer isn't deep
- * enough to render the requested window (e.g. user picks 7-day view).
- * Reads are bounded to 5000 rows; 30 days of 5-min samples ≈ 8640, but
- * 2000 (the default) is plenty for sparkline-quality detail.
+ * `day` answers with 10-minute samples, `week` and `month` with hourly
+ * points (average plus low/high). Gaps mean the ride was closed.
+ *
+ * Older app builds send `name=` and `since=` instead; those still work
+ * and get the same data, with the range inferred from `since`.
  */
 async function handleHistory(url: URL, env: Env): Promise<Response> {
-  const name = url.searchParams.get("name");
-  if (!name) return badRequest("missing name");
+  const params = validateHistoryParams(url.searchParams);
+  if (!params.ok) return badRequest(params.error);
+  const { id, name, range, since, limit } = params.value;
+  const cacheSeconds = HISTORY_CACHE_SECONDS[range];
 
-  const sinceRaw = url.searchParams.get("since");
-  const since = sinceRaw ? parseInt(sinceRaw, 10) : Math.floor(Date.now() / 1000) - 7 * 86400;
-  if (!Number.isFinite(since)) return badRequest("bad since");
+  const entityId = id ?? (name ? await resolveEntityId(env.HISTORY_DB, name) : null);
+  if (!entityId) return json({ ok: true, range, bucket: 0, samples: [] }, { cacheSeconds });
 
-  const limitRaw = url.searchParams.get("limit");
-  const limit = limitRaw ? parseInt(limitRaw, 10) : undefined;
-
-  const samples = await queryHistory(env.HISTORY_DB, {
-    attractionName: name,
-    sinceUnixSeconds: since,
-    limit,
-  });
-  return Response.json({ ok: true, samples });
+  const result = await queryHistory(env.HISTORY_DB, { entityId, range });
+  let samples = result.samples;
+  if (since !== undefined) samples = samples.filter((s) => s.at >= since);
+  if (limit !== undefined && samples.length > limit) samples = samples.slice(-limit);
+  return json({ ok: true, id: entityId, range, bucket: result.bucket, samples }, { cacheSeconds });
 }
 
 function badRequest(msg: string): Response {
-  return Response.json({ ok: false, error: msg }, { status: 400 });
+  return json({ ok: false, error: msg }, { status: 400 });
+}
+
+function dailyWriteBudget(env: Env): number {
+  const parsed = Number(env.HISTORY_DAILY_WRITE_BUDGET);
+  return Number.isInteger(parsed) && parsed > 0 ? parsed : DEFAULT_DAILY_WRITE_BUDGET;
+}
+
+async function handleHealth(env: Env): Promise<Response> {
+  const configured = {
+    apnsHost: Boolean(env.APNS_HOST),
+    apnsKey: Boolean(env.APNS_KEY),
+    apnsKeyId: Boolean(env.APNS_KEY_ID),
+    apnsTeamId: Boolean(env.APNS_TEAM_ID),
+    apnsBundleId: Boolean(env.APNS_BUNDLE_ID),
+    pushKv: Boolean(env.PUSH_KV),
+    historyDb: Boolean(env.HISTORY_DB),
+  };
+  const ok = Object.values(configured).every(Boolean);
+  // Sampler usage, so "is history still being collected, and how close
+  // is it to the daily cap" is one curl away. One row read; the answer
+  // is cached for a minute.
+  let history: unknown = null;
+  if (env.HISTORY_DB) {
+    try {
+      const usage = await readUsage(env.HISTORY_DB);
+      history = {
+        sampling: env.HISTORY_SAMPLING === "off" ? "off" : "on",
+        ...usage,
+        dailyWriteBudget: dailyWriteBudget(env),
+      };
+    } catch (err) {
+      history = { error: err instanceof Error ? err.message : String(err) };
+    }
+  }
+  return json({ ok, configured, history }, { status: ok ? 200 : 503, cacheSeconds: ok ? 60 : 0 });
+}
+
+function authorizedDebug(request: Request, env: Env): boolean {
+  if (!env.DEBUG_TOKEN) return false;
+  const auth = request.headers.get("authorization") ?? "";
+  return auth === `Bearer ${env.DEBUG_TOKEN}`;
+}
+
+export interface HistoryParams {
+  id?: string;
+  name?: string;
+  range: HistoryRange;
+  /** Legacy only: drop samples older than this. */
+  since?: number;
+  /** Legacy only: keep at most this many (newest) samples. */
+  limit?: number;
+}
+
+export function validateHistoryParams(searchParams: URLSearchParams):
+  | { ok: true; value: HistoryParams }
+  | { ok: false; error: string } {
+  const id = searchParams.get("id")?.trim() || undefined;
+  const name = searchParams.get("name")?.trim() || undefined;
+  if (!id && !name) return { ok: false, error: "missing id or name" };
+  if (id && !/^[A-Za-z0-9-]{1,64}$/.test(id)) return { ok: false, error: "bad id" };
+  if (name && name.length > 120) return { ok: false, error: "name too long" };
+
+  const rangeRaw = searchParams.get("range");
+  if (rangeRaw !== null) {
+    if (rangeRaw !== "day" && rangeRaw !== "week" && rangeRaw !== "month") {
+      return { ok: false, error: "bad range" };
+    }
+    // The modern form: a fixed window, so the URL is stable and cacheable.
+    return { ok: true, value: { id, name, range: rangeRaw } };
+  }
+
+  // Legacy form: ?name=…&since=<unix>&limit=<n>
+  const now = Math.floor(Date.now() / 1000);
+  const sinceRaw = searchParams.get("since");
+  const since = sinceRaw === null ? now - RANGE_SECONDS.week : Number(sinceRaw);
+  if (!Number.isInteger(since)) return { ok: false, error: "bad since" };
+  if (since < now - 31 * 86400 || since > now + 300) return { ok: false, error: "since out of range" };
+  const age = now - since;
+  const range: HistoryRange = age <= 26 * 3600 ? "day" : age <= 8 * 86400 ? "week" : "month";
+
+  const limitRaw = searchParams.get("limit");
+  if (limitRaw === null) return { ok: true, value: { id, name, range, since } };
+  const limit = Number(limitRaw);
+  if (!Number.isInteger(limit) || limit < 1 || limit > 5000) {
+    return { ok: false, error: "limit out of range" };
+  }
+  return { ok: true, value: { id, name, range, since, limit } };
+}
+
+/**
+ * Per-IP limit through the Workers Rate Limiting binding. This used to
+ * count in KV, which spent a KV write on every request against a free
+ * allowance of 1,000 writes a day shared with Live Activity storage.
+ */
+async function rateLimit(request: Request, limiter: RateLimiter | undefined): Promise<Response | null> {
+  if (!limiter) return null;
+  const ip = request.headers.get("cf-connecting-ip") ?? "unknown";
+  try {
+    const { success } = await limiter.limit({ key: ip });
+    if (success) return null;
+  } catch {
+    return null; // a limiter hiccup should not take the endpoint down
+  }
+  return json({ ok: false, error: "rate limit exceeded" }, { status: 429 });
 }
 
 async function safeJson<T>(request: Request): Promise<T | null> {
@@ -154,15 +307,23 @@ async function safeJson<T>(request: Request): Promise<T | null> {
 // --------------- Cron logic ---------------
 
 /**
- * Every-5-minutes cron job: sample every known park into D1 so the iOS
- * app can ask for arbitrary-length wait history beyond what the local
- * 24h ring buffer retains.
+ * Every-10-minutes cron job: sample running rides into D1 so the app can
+ * chart wait history. See history.ts for how usage is kept bounded.
  */
 async function runHistoryTick(env: Env): Promise<void> {
+  if (env.HISTORY_SAMPLING === "off") {
+    console.log("history tick: sampling is switched off (HISTORY_SAMPLING)");
+    return;
+  }
   try {
-    const result = await sampleAllParks(env.HISTORY_DB);
+    const result = await sampleAllParks(env.HISTORY_DB, { dailyWriteBudget: dailyWriteBudget(env) });
+    if (result.skipped === "budget") {
+      console.warn("history tick: skipped, daily write budget reached");
+      return;
+    }
     console.log(
-      `history tick: ${result.samples} samples across ${result.parks} parks` +
+      `history tick: ${result.samples} samples across ${result.parks} parks, ` +
+      `${result.rowsWritten} rows written` +
       (result.failures.length ? ` (failures: ${result.failures.join("; ")})` : ""),
     );
   } catch (err) {

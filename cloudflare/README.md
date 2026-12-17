@@ -107,3 +107,50 @@ sample (heartbeat every 10 min to stop the activity going stale).
   Cron triggers don't fire when there are deploy-time errors.
 - **Nothing pushes** — make sure the iOS app called `/register`. Hit
   `https://<your-worker>/health` to confirm the Worker is reachable.
+
+## Wait history
+
+The same Worker samples every running ride every 10 minutes into D1 and
+serves it to the app's history chart:
+
+```
+GET /history?id=<themeparks.wiki entity id>&range=day|week|month
+```
+
+`day` returns 10-minute samples, `week` and `month` return hourly points
+(average, low, high). Gaps mean the ride was closed. Older app builds
+that send `name=` and `since=` still work.
+
+First-time setup, and after any change to `schema.sql`:
+
+```sh
+npx wrangler d1 execute queuebuddy_history --remote --file schema.sql
+npx wrangler deploy
+```
+
+### Staying inside the free tier
+
+D1's free plan allows 100,000 rows written and 5 million rows read a day
+across the account, and fails queries once a cap is hit. The sampler is
+built around that (details in `src/history.ts`):
+
+- only running rides are written, so a full day is at most roughly 35,000 rows
+  written, and nights cost almost nothing
+- raw samples are kept 26 hours, hourly rollups 90 days, so storage stays
+  at a few tens of megabytes
+- `HISTORY_DAILY_WRITE_BUDGET` (default 60,000) stops the sampler for the
+  rest of the UTC day if writes ever reach it
+- `HISTORY_SAMPLING = "off"` pauses sampling entirely
+- `/history` answers are cached at the edge (5 minutes for `day`, up to
+  an hour for `month`), and rate limiting uses the Workers Rate Limiting
+  binding rather than KV
+
+`GET /health` reports today's usage:
+
+```json
+"history": { "sampling": "on", "day": "2026-12-16", "rowsWritten": 307,
+             "ticks": 1, "lastTickAt": 1797445086, "dailyWriteBudget": 60000 }
+```
+
+If `lastTickAt` is more than about 20 minutes old during park hours, the
+sampler is not running: check `npx wrangler tail`.

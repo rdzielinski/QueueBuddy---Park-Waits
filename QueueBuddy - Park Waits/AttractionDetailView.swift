@@ -22,11 +22,12 @@ struct AttractionDetailView: View {
 
     @State private var activeSheet: ActiveSheet? = nil
     @State private var inLineActivityRunning: Bool = false
-    /// Selected window for the trending sparkline. 24h is served locally;
-    /// 7d / 30d fetch from the worker's D1-backed history endpoint.
+    /// Selected window for the history chart. Every range is fetched from
+    /// the worker; 24h is topped up with on-device samples.
     @State private var historyRange: WaitHistoryClient.Range = .day
-    @State private var rangeSamples: [WaitHistoryStore.Sample] = []
-    @State private var isLoadingExtendedHistory: Bool = false
+    /// The loaded series for `historyRange`, or nil before the first load.
+    @State private var historySeries: WaitHistorySeries?
+    @State private var isLoadingHistory: Bool = false
 
     // Observe time-format prefs so the operating hours / LL return / peak
     // chips redraw the instant the user flips the toggle in Settings.
@@ -448,21 +449,16 @@ struct AttractionDetailView: View {
 
     @ViewBuilder
     private var trendingBlock: some View {
-        let local = WaitHistoryStore.shared.history(for: attraction.id)
-        let isDay = historyRange == .day
-        // Show the block whenever there's something to render for the active
-        // range — or a long-range fetch is in flight, so switching to 7D/30D
-        // never makes the whole section vanish (which read as "nothing
-        // loaded"). The 24h tab is gated on local samples existing.
-        let showBlock = isDay
-            ? local.count >= 2
-            : (rangeSamples.count >= 2 || isLoadingExtendedHistory || local.count >= 2)
-        if showBlock {
+        // Shown for anything that posts a wait or already has history.
+        // Shows and walk-throughs with neither skip the block entirely.
+        let hasLocal = WaitHistoryStore.shared.history(for: attraction.id).count >= 2
+        let hasSeries = (historySeries?.points.count ?? 0) >= 2
+        if attraction.wait_time != nil || hasLocal || hasSeries {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(alignment: .center) {
-                    MonoLabel(text: "→ TRENDING · LAST \(historyRange.label)", color: DB.muted)
+                    MonoLabel(text: "→ WAIT HISTORY · LAST \(historyRange.label)", color: DB.muted)
                     Spacer()
-                    if isDay,
+                    if historyRange == .day,
                        let delta = WaitHistoryStore.shared.trendDelta(for: attraction.id) {
                         HStack(spacing: 4) {
                             Image(systemName: delta > 0 ? "arrow.up" : (delta < 0 ? "arrow.down" : "minus"))
@@ -474,11 +470,11 @@ struct AttractionDetailView: View {
                     }
                 }
                 historyRangePicker
-                // Fixed-height chart area for every state (data / loading /
+                // Fixed-height area for every state (chart / loading /
                 // empty) so selecting a range never resizes the block and
                 // shifts the tap targets out from under the user's finger.
-                trendingChartArea(local: local, isDay: isDay)
-                    .frame(height: 80)
+                historyChartArea
+                    .frame(height: 232)
                     .frame(maxWidth: .infinity)
                     .padding(12)
                     .background(
@@ -494,17 +490,13 @@ struct AttractionDetailView: View {
         }
     }
 
-    /// Resolves the trending chart's content for the selected range:
-    /// the local sparkline on 24h, a spinner while a 7d/30d fetch runs,
-    /// the fetched sparkline once it lands, or an explicit empty-state
-    /// (rather than silently falling back to 24h, which looked broken).
+    /// The chart once the selected range has loaded, a spinner while it
+    /// loads, or an explicit empty state.
     @ViewBuilder
-    private func trendingChartArea(local: [WaitHistoryStore.Sample], isDay: Bool) -> some View {
-        if isDay {
-            Sparkline(samples: local, tone: waitTone)
-        } else if rangeSamples.count >= 2 {
-            Sparkline(samples: rangeSamples, tone: waitTone)
-        } else if isLoadingExtendedHistory {
+    private var historyChartArea: some View {
+        if let series = historySeries, series.range == historyRange, series.points.count >= 2 {
+            WaitHistoryChart(series: series, tone: waitTone)
+        } else if isLoadingHistory || historySeries?.range != historyRange {
             HStack(spacing: 8) {
                 ProgressView().controlSize(.small)
                 Text("Loading \(historyRange.label) history…")
@@ -521,9 +513,9 @@ struct AttractionDetailView: View {
         }
     }
 
-    /// Segmented control for 24H / 7D / 30D. The 24h tab always has data
-    /// (local ring buffer); the others fetch from the worker on first tap
-    /// and cache for ~5 minutes.
+    /// Segmented control for 24H / 7D / 30D. Each range is fetched from
+    /// the worker on first use and cached for a while (5 minutes for 24H,
+    /// up to an hour for 30D).
     private var historyRangePicker: some View {
         HStack(spacing: 6) {
             ForEach(WaitHistoryClient.Range.allCases) { range in
@@ -555,17 +547,17 @@ struct AttractionDetailView: View {
     }
 
     private func loadHistoryForCurrentRange() async {
-        guard historyRange != .day else {
-            rangeSamples = []
-            return
-        }
-        isLoadingExtendedHistory = true
-        defer { isLoadingExtendedHistory = false }
-        rangeSamples = await WaitHistoryStore.shared.extendedHistory(
+        let range = historyRange
+        isLoadingHistory = true
+        let series = await WaitHistoryStore.shared.series(
             for: attraction.id,
             attractionName: attraction.name,
-            range: historyRange,
+            range: range
         )
+        // The user may have switched range while this was in flight.
+        guard !Task.isCancelled, range == historyRange else { return }
+        historySeries = series
+        isLoadingHistory = false
     }
 
     @ViewBuilder

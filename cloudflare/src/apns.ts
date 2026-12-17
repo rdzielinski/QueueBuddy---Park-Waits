@@ -38,6 +38,8 @@ export interface ApnsResult {
 
 /** Cache the signed JWT for ~50 min (Apple caps validity at 60). */
 let cachedJwt: { token: string; exp: number } | null = null;
+const APNS_TIMEOUT_MS = 8_000;
+const RETRY_DELAY_MS = 250;
 
 async function getProviderJwt(env: ApnsEnv): Promise<string> {
   const now = Math.floor(Date.now() / 1000);
@@ -49,12 +51,18 @@ async function getProviderJwt(env: ApnsEnv): Promise<string> {
   const claimsB64 = b64url(JSON.stringify(claims));
   const signingInput = `${headerB64}.${claimsB64}`;
 
-  const key = await importP8(env.APNS_KEY);
-  const sigBuf = await crypto.subtle.sign(
-    { name: "ECDSA", hash: "SHA-256" },
-    key,
-    new TextEncoder().encode(signingInput),
-  );
+  let sigBuf: ArrayBuffer;
+  try {
+    const key = await importP8(env.APNS_KEY);
+    sigBuf = await crypto.subtle.sign(
+      { name: "ECDSA", hash: "SHA-256" },
+      key,
+      new TextEncoder().encode(signingInput),
+    );
+  } catch (err) {
+    cachedJwt = null;
+    throw new Error(`APNs JWT signing failed: ${err instanceof Error ? err.message : String(err)}`);
+  }
   const sigB64 = b64url(new Uint8Array(sigBuf));
   const token = `${signingInput}.${sigB64}`;
   // Apple rejects JWTs older than 60 minutes; renew every 50.
@@ -119,9 +127,18 @@ export async function sendLiveActivityUpdate(opts: {
     payload.aps["dismissal-date"] = now + opts.dismissAfterSeconds;
   }
 
-  const jwt = await getProviderJwt(opts.env);
+  let jwt: string;
+  try {
+    jwt = await getProviderJwt(opts.env);
+  } catch (err) {
+    return {
+      ok: false,
+      status: 0,
+      reason: err instanceof Error ? err.message : String(err),
+    };
+  }
   const url = `https://${opts.env.APNS_HOST}/3/device/${opts.pushToken}`;
-  const res = await fetch(url, {
+  const res = await fetchApnsWithRetry(url, {
     method: "POST",
     headers: {
       authorization: `bearer ${jwt}`,
@@ -144,4 +161,38 @@ export async function sendLiveActivityUpdate(opts: {
     /* non-JSON body, ignore */
   }
   return { ok: false, status: res.status, reason };
+}
+
+async function fetchApnsWithRetry(input: RequestInfo | URL, init: RequestInit, attempts = 2): Promise<Response> {
+  let lastError: unknown;
+  for (let attempt = 1; attempt <= attempts; attempt++) {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort("APNs timeout"), APNS_TIMEOUT_MS);
+    try {
+      const res = await fetch(input, { ...init, signal: controller.signal });
+      if (res.status < 500 || attempt === attempts) return res;
+      lastError = new Error(`APNs 5xx: HTTP ${res.status}`);
+    } catch (err) {
+      lastError = err;
+      if (attempt === attempts) {
+        return {
+          ok: false,
+          status: 0,
+          json: async () => ({ reason: err instanceof Error ? err.message : String(err) }),
+        } as Response;
+      }
+    } finally {
+      clearTimeout(timeout);
+    }
+    await sleep(RETRY_DELAY_MS * attempt);
+  }
+  return {
+    ok: false,
+    status: 0,
+    json: async () => ({ reason: lastError instanceof Error ? lastError.message : String(lastError) }),
+  } as Response;
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }

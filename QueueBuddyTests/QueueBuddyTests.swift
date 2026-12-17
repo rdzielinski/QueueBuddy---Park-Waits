@@ -77,4 +77,104 @@ struct QueueBuddyTests {
         #expect(decision.nextDestination.actionType == .ride)
         #expect(decision.id == "123|Space Mountain is your best next move.")
     }
+
+    // MARK: - Wait history
+
+    private func historyPoint(_ minute: Int, _ wait: Int?, low: Int? = nil, high: Int? = nil) -> WaitHistoryPoint {
+        WaitHistoryPoint(at: Date(timeIntervalSince1970: TimeInterval(minute * 60)),
+                         minutes: wait, low: low, high: high)
+    }
+
+    @Test func historySeriesSplitsOnClosuresAndDowntime() {
+        // 10-minute samples: two running, a down stretch, one running,
+        // an overnight gap, then two more.
+        let series = WaitHistorySeries(
+            points: [
+                historyPoint(0, 30), historyPoint(10, 35),
+                historyPoint(20, nil), historyPoint(30, nil),
+                historyPoint(40, 20),
+                historyPoint(600, 15), historyPoint(610, 25),
+            ],
+            bucket: 600, range: .day
+        )
+        #expect(series.segments.map(\.count) == [2, 1, 2])
+        #expect(series.downSpans.count == 1)
+        #expect(series.downSpans.first?.lowerBound == Date(timeIntervalSince1970: 20 * 60))
+        #expect(series.downSpans.first?.upperBound == Date(timeIntervalSince1970: 40 * 60))
+        #expect(series.lowest == 15)
+        #expect(series.highest == 35)
+        #expect(series.average == 25)
+    }
+
+    @Test func historySeriesUsesHourlyLowAndHighForExtremes() {
+        let series = WaitHistorySeries(
+            points: [historyPoint(0, 40, low: 25, high: 60), historyPoint(60, 50, low: 45, high: 55)],
+            bucket: 3600, range: .week
+        )
+        #expect(series.lowest == 25)
+        #expect(series.highest == 60)
+        #expect(series.average == 45)
+        #expect(WaitHistoryChart.valueText(for: series.points[0]) == "AVG 40 MIN · 25–60")
+        #expect(WaitHistoryChart.valueText(for: historyPoint(0, nil)) == "DOWN")
+        #expect(WaitHistoryChart.valueText(for: historyPoint(0, 30)) == "30 MIN")
+    }
+
+    @Test func historyScrubFindsThePointOrReportsAGap() {
+        let series = WaitHistorySeries(
+            points: [historyPoint(0, 30), historyPoint(10, 35), historyPoint(600, 15)],
+            bucket: 600, range: .day
+        )
+        let at = { (minute: Int) in Date(timeIntervalSince1970: TimeInterval(minute * 60)) }
+        #expect(series.point(nearest: at(12))?.minutes == 35)
+        #expect(series.point(nearest: at(300)) == nil)   // closed overnight
+        #expect(series.point(nearest: at(598))?.minutes == 15)
+    }
+
+    @Test func localSamplesOnlyExtendTheServerSeries() {
+        let at = { (minute: Int) in Date(timeIntervalSince1970: TimeInterval(minute * 60)) }
+        let server = WaitHistorySeries(
+            points: [historyPoint(0, 30), historyPoint(10, 35)], bucket: 600, range: .day
+        )
+        let local = [
+            WaitHistoryStore.Sample(at: at(5), minutes: 99),    // older than the server's last point
+            WaitHistoryStore.Sample(at: at(12), minutes: 99),   // inside the last server bucket
+            WaitHistoryStore.Sample(at: at(21), minutes: 40),
+        ]
+        let merged = WaitHistoryStore.merging(server, local: local)
+        #expect(merged.points.map(\.minutes) == [30, 35, 40])
+
+        // With nothing from the server, the on-device samples are the series.
+        let offline = WaitHistoryStore.merging(.empty(.day), local: local)
+        #expect(offline.points.count == 3)
+    }
+
+    @Test func historyURLIsStableAndPrefersTheEntityId() throws {
+        let base = try #require(URL(string: "https://example.test"))
+        let byId = WaitHistoryClient.historyURL(base: base, entityId: "abc-123",
+                                                attractionName: "Space Mountain", range: .week)
+        #expect(byId?.absoluteString == "https://example.test/history?id=abc-123&range=week")
+        let byName = WaitHistoryClient.historyURL(base: base, entityId: nil,
+                                                  attractionName: "Space Mountain", range: .day)
+        #expect(byName?.absoluteString == "https://example.test/history?name=Space%20Mountain&range=day")
+    }
+
+    @Test func historyResponseDecodesBothWorkerVersions() throws {
+        let current = """
+        {"ok":true,"id":"e","range":"week","bucket":3600,
+         "samples":[{"at":100,"wait":45,"lo":30,"hi":60,"status":"OPERATING"},
+                    {"at":3700,"wait":null,"status":"DOWN"}]}
+        """
+        let decoded = try JSONDecoder().decode(WaitHistoryClient.Response.self, from: Data(current.utf8))
+        #expect(decoded.bucket == 3600)
+        let points = decoded.samples.map(WaitHistoryPoint.init(sample:))
+        #expect(points[0].low == 30)
+        #expect(points[1].isDown)
+
+        let legacy = """
+        {"ok":true,"samples":[{"at":100,"wait":45,"status":"OPERATING"}]}
+        """
+        let old = try JSONDecoder().decode(WaitHistoryClient.Response.self, from: Data(legacy.utf8))
+        #expect(old.bucket == nil)
+        #expect(old.samples.first?.wait == 45)
+    }
 }

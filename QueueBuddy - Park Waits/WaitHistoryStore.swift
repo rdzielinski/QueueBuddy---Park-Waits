@@ -1,8 +1,12 @@
 import Foundation
 
-/// Rolling local history of wait-time samples per attraction. Each app refresh
-/// appends one sample and we keep up to the last ~24 hours. Backed by
-/// UserDefaults for simplicity — the dataset is tiny.
+/// Wait-time history per attraction.
+///
+/// Two sources feed it. Each app refresh appends one on-device sample,
+/// kept for ~24 hours in UserDefaults; those drive the row sparklines and
+/// the "vs 1h ago" trend. The detail page's chart asks the Cloudflare
+/// worker instead (`series(for:attractionName:range:)`), because it
+/// samples every ride whether or not the app was open.
 @MainActor
 final class WaitHistoryStore: ObservableObject {
     static let shared = WaitHistoryStore()
@@ -18,16 +22,11 @@ final class WaitHistoryStore: ObservableObject {
 
     @Published private(set) var samples: [Int: [Sample]] = [:]
 
-    /// In-memory cache of extended history pulled from the worker
-    /// (`WaitHistoryClient`). Keyed by attractionId then range; never
-    /// persisted to disk — the worker is the source of truth for
-    /// anything beyond 24h, and the cache exists only to avoid
-    /// re-hitting it on every chart redraw.
-    @Published private(set) var extendedSamples: [Int: [WaitHistoryClient.Range: [Sample]]] = [:]
-    private var extendedFetchedAt: [Int: [WaitHistoryClient.Range: Date]] = [:]
-    /// How long an extended fetch stays fresh. Server samples every 5
-    /// minutes, so refetching faster than that is a waste.
-    private let extendedCacheTTL: TimeInterval = 5 * 60
+    /// In-memory cache of series pulled from the worker, keyed by
+    /// attraction then range. Never persisted — the worker is the source
+    /// of truth, and the cache only exists to avoid re-asking on every
+    /// redraw or range flip.
+    private var fetched: [Int: [WaitHistoryClient.Range: (series: WaitHistorySeries, at: Date)]] = [:]
 
     init() {
         load()
@@ -51,51 +50,56 @@ final class WaitHistoryStore: ObservableObject {
         samples[attractionId, default: []]
     }
 
-    /// History over an arbitrary range. 24h is served from the on-device
-    /// ring buffer (no network); 7d/30d fetch from the Cloudflare worker's
-    /// D1-backed `/history` endpoint and cache the result in memory for
-    /// the next ~5 minutes.
-    func extendedHistory(
+    /// The series to chart for one ride and range.
+    ///
+    /// Every range comes from the worker, which samples every running
+    /// ride whether or not the app was open. For 24H the on-device
+    /// samples are then appended where they are newer than the worker's
+    /// last point, and stand in entirely if the worker can't be reached.
+    func series(
         for attractionId: Int,
         attractionName: String,
         range: WaitHistoryClient.Range
-    ) async -> [Sample] {
-        if range == .day {
-            return history(for: attractionId)
+    ) async -> WaitHistorySeries {
+        let now = Date()
+        if let cached = fetched[attractionId]?[range],
+           now.timeIntervalSince(cached.at) < range.cacheTTL {
+            return range == .day ? Self.merging(cached.series, local: history(for: attractionId)) : cached.series
         }
-        if let cached = cachedExtended(attractionId: attractionId, range: range) {
-            return cached
+
+        // Single-rider lanes share their parent ride's ThemeParks.wiki id
+        // but post their own wait, so the parent's history would be wrong
+        // for them. They fall back to the name lookup (and local samples).
+        let entityId = StaticData.singleRiderParentId[attractionId] == nil
+            ? StaticData.themeparksWikiUuid(for: attractionId)
+            : nil
+        let response = await WaitHistoryClient.fetchHistory(
+            entityId: entityId, attractionName: attractionName, range: range
+        )
+        let remote = WaitHistorySeries(
+            points: (response?.samples ?? []).map(WaitHistoryPoint.init(sample:)),
+            bucket: response?.bucket.flatMap { $0 > 0 ? TimeInterval($0) : nil } ?? range.bucket,
+            range: range
+        )
+        // Only remember a real answer; a failed fetch should retry next time.
+        if response != nil {
+            fetched[attractionId, default: [:]][range] = (remote, now)
         }
-        let remote = await WaitHistoryClient.fetchHistory(attractionName: attractionName, range: range)
-        // Drop samples with nil minutes — sparkline can't render closed
-        // periods as a numeric value, and our existing Sample type doesn't
-        // support nil. Status-aware charting can come later.
-        let mapped: [Sample] = remote.compactMap { r in
-            guard let m = r.wait else { return nil }
-            return Sample(at: Date(timeIntervalSince1970: TimeInterval(r.at)), minutes: m)
-        }
-        cacheExtended(mapped, attractionId: attractionId, range: range)
-        return mapped
+        return range == .day ? Self.merging(remote, local: history(for: attractionId)) : remote
     }
 
-    private func cachedExtended(
-        attractionId: Int, range: WaitHistoryClient.Range
-    ) -> [Sample]? {
-        guard let fetched = extendedFetchedAt[attractionId]?[range],
-              Date().timeIntervalSince(fetched) < extendedCacheTTL,
-              let cached = extendedSamples[attractionId]?[range] else { return nil }
-        return cached
-    }
-
-    private func cacheExtended(
-        _ samples: [Sample], attractionId: Int, range: WaitHistoryClient.Range
-    ) {
-        var byRange = extendedSamples[attractionId] ?? [:]
-        byRange[range] = samples
-        extendedSamples[attractionId] = byRange
-        var tsByRange = extendedFetchedAt[attractionId] ?? [:]
-        tsByRange[range] = Date()
-        extendedFetchedAt[attractionId] = tsByRange
+    /// Appends on-device samples that are newer than the series' last
+    /// point. With no server points at all, the local samples are the series.
+    nonisolated static func merging(_ series: WaitHistorySeries, local: [Sample]) -> WaitHistorySeries {
+        // A local sample taken inside the last server bucket adds nothing.
+        let cutoff = series.points.last.map { $0.at.addingTimeInterval(series.bucket / 2) } ?? .distantPast
+        let extra = local
+            .filter { $0.at > cutoff }
+            .map { WaitHistoryPoint(at: $0.at, minutes: $0.minutes, low: nil, high: nil) }
+        guard !extra.isEmpty else { return series }
+        var merged = series
+        merged.points.append(contentsOf: extra)
+        return merged
     }
 
     func trendDelta(for attractionId: Int) -> Int? {
@@ -139,5 +143,98 @@ final class WaitHistoryStore: ObservableObject {
     func clearAll() {
         samples = [:]
         UserDefaults.standard.removeObject(forKey: storageKey)
+    }
+}
+
+/// One charted point. `minutes` is nil when the ride was down.
+/// `low` / `high` are set on hourly points (7D / 30D) only.
+struct WaitHistoryPoint: Hashable, Identifiable {
+    let at: Date
+    let minutes: Int?
+    let low: Int?
+    let high: Int?
+
+    var id: Date { at }
+    var isDown: Bool { minutes == nil }
+}
+
+extension WaitHistoryPoint {
+    init(sample: WaitHistoryClient.Sample) {
+        self.init(
+            at: Date(timeIntervalSince1970: TimeInterval(sample.at)),
+            minutes: sample.wait,
+            low: sample.lo,
+            high: sample.hi
+        )
+    }
+}
+
+/// A ride's history over one range, oldest point first. A gap longer
+/// than a couple of buckets means the ride was closed.
+struct WaitHistorySeries: Hashable {
+    var points: [WaitHistoryPoint]
+    /// Seconds between points while the ride is running.
+    var bucket: TimeInterval
+    var range: WaitHistoryClient.Range
+
+    static func empty(_ range: WaitHistoryClient.Range) -> WaitHistorySeries {
+        WaitHistorySeries(points: [], bucket: range.bucket, range: range)
+    }
+
+    /// Points with a posted wait.
+    var running: [WaitHistoryPoint] { points.filter { !$0.isDown } }
+
+    /// Runs of consecutive running points, split wherever the ride was
+    /// down or closed, so a line is never drawn across a gap.
+    var segments: [[WaitHistoryPoint]] {
+        var out: [[WaitHistoryPoint]] = []
+        var current: [WaitHistoryPoint] = []
+        for point in points {
+            if point.isDown {
+                if !current.isEmpty { out.append(current); current = [] }
+                continue
+            }
+            if let last = current.last, point.at.timeIntervalSince(last.at) > bucket * 2.5 {
+                out.append(current)
+                current = []
+            }
+            current.append(point)
+        }
+        if !current.isEmpty { out.append(current) }
+        return out
+    }
+
+    /// Stretches of time the ride was reported down, merged across
+    /// consecutive down points.
+    var downSpans: [ClosedRange<Date>] {
+        var out: [ClosedRange<Date>] = []
+        for point in points where point.isDown {
+            let end = point.at.addingTimeInterval(bucket)
+            if let last = out.last, point.at.timeIntervalSince(last.upperBound) <= bucket * 0.5 {
+                out[out.count - 1] = last.lowerBound...end
+            } else {
+                out.append(point.at...end)
+            }
+        }
+        return out
+    }
+
+    /// The point to show when the user scrubs to `date`, or nil when
+    /// that moment falls in a gap (the ride was closed).
+    func point(nearest date: Date) -> WaitHistoryPoint? {
+        guard let best = points.min(by: {
+            abs($0.at.timeIntervalSince(date)) < abs($1.at.timeIntervalSince(date))
+        }) else { return nil }
+        // A point covers its own bucket; allow a little slack either side.
+        let offset = date.timeIntervalSince(best.at)
+        return offset >= -bucket && offset <= bucket * 1.5 ? best : nil
+    }
+
+    var lowest: Int? { running.compactMap { $0.low ?? $0.minutes }.min() }
+    var highest: Int? { running.compactMap { $0.high ?? $0.minutes }.max() }
+    var average: Int? {
+        let values = running.compactMap(\.minutes)
+        guard !values.isEmpty else { return nil }
+        return Int((Double(values.reduce(0, +)) / Double(values.count)).rounded())
     }
 }
