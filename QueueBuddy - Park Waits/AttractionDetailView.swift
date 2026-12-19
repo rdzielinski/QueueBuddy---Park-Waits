@@ -513,7 +513,7 @@ struct AttractionDetailView: View {
         }
     }
 
-    /// Segmented control for 24H / 7D / 30D. Each range is fetched from
+    /// Segmented control for 24H / 7D / 30D / 90D. Each range is fetched from
     /// the worker on first use and cached for a while (5 minutes for 24H,
     /// up to an hour for 30D).
     private var historyRangePicker: some View {

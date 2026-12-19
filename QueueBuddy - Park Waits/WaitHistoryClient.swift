@@ -4,7 +4,7 @@ import Foundation
 /// endpoint, which samples every running ride every 10 minutes.
 ///
 ///   - `day` returns 10-minute samples for the last 24 hours.
-///   - `week` and `month` return one point per hour: the average posted
+///   - `week`, `month` and `quarter` (90 days) return one point per hour: the average posted
 ///     wait plus the lowest and highest in that hour.
 ///
 /// A gap in the series means the ride was closed. The request URL is
@@ -16,13 +16,14 @@ import Foundation
 enum WaitHistoryClient {
     /// The windows the picker on the detail view exposes.
     enum Range: String, CaseIterable, Identifiable {
-        case day, week, month
+        case day, week, month, quarter
         var id: String { rawValue }
         var seconds: TimeInterval {
             switch self {
             case .day:   return 24 * 3600
             case .week:  return 7 * 86400
             case .month: return 30 * 86400
+            case .quarter: return 90 * 86400
             }
         }
         var label: String {
@@ -30,6 +31,7 @@ enum WaitHistoryClient {
             case .day:   return "24H"
             case .week:  return "7D"
             case .month: return "30D"
+            case .quarter: return "90D"
             }
         }
         /// Spacing between points when the ride is running.
@@ -40,7 +42,7 @@ enum WaitHistoryClient {
             switch self {
             case .day:   return 5 * 60
             case .week:  return 30 * 60
-            case .month: return 60 * 60
+            case .month, .quarter: return 60 * 60
             }
         }
     }

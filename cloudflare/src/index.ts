@@ -16,7 +16,7 @@ import type { ContentState, RegisteredActivity } from "./types";
  *     POST /register   { attractionId, parkUUID, pushToken, activityId,
  *                        attractionName, parkAccentHex, startedAt }
  *     POST /unregister { pushToken }
- *     GET  /history?id=<entity>&range=day|week|month
+ *     GET  /history?id=<entity>&range=day|week|month|quarter
  *     GET  /health
  *
  *   Cron (every 10 minutes): sample running rides into D1 history.
@@ -60,6 +60,7 @@ const HISTORY_CACHE_SECONDS: Record<HistoryRange, number> = {
   day: 300,
   week: 1800,
   month: 3600,
+  quarter: 3600,
 };
 
 /**
@@ -168,7 +169,7 @@ async function handleUnregister(request: Request, storage: Storage): Promise<Res
 }
 
 /**
- * GET /history?id=<entity>&range=day|week|month
+ * GET /history?id=<entity>&range=day|week|month|quarter
  *
  * `day` answers with 10-minute samples, `week` and `month` with hourly
  * points (average plus low/high). Gaps mean the ride was closed.
@@ -258,7 +259,7 @@ export function validateHistoryParams(searchParams: URLSearchParams):
 
   const rangeRaw = searchParams.get("range");
   if (rangeRaw !== null) {
-    if (rangeRaw !== "day" && rangeRaw !== "week" && rangeRaw !== "month") {
+    if (rangeRaw !== "day" && rangeRaw !== "week" && rangeRaw !== "month" && rangeRaw !== "quarter") {
       return { ok: false, error: "bad range" };
     }
     // The modern form: a fixed window, so the URL is stable and cacheable.

@@ -44,12 +44,14 @@ export const DEFAULT_DAILY_WRITE_BUDGET = 60_000;
 /** Rows per multi-row INSERT. D1 allows 100 bound parameters a query. */
 const RAW_INSERT_CHUNK = 30; // 3 params per row
 
-export type HistoryRange = "day" | "week" | "month";
+export type HistoryRange = "day" | "week" | "month" | "quarter";
 
 export const RANGE_SECONDS: Record<HistoryRange, number> = {
   day: 24 * 3600,
   week: 7 * 86400,
   month: 30 * 86400,
+  // Matches HOURLY_RETENTION_S: the oldest hourly rows still kept.
+  quarter: 90 * 86400,
 };
 
 export interface HistoryPoint {

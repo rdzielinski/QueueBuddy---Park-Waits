@@ -5,7 +5,7 @@ import Charts
 ///
 /// - The x-axis spans the whole selected range ending now, so an hour is
 ///   always the same width and closed periods show as gaps.
-/// - 24H plots the posted wait every 10 minutes. 7D and 30D plot the
+/// - 24H plots the posted wait every 10 minutes. 7D, 30D and 90D plot the
 ///   hourly average with a band from that hour's lowest to highest wait.
 /// - Stretches where the ride was down are shaded red.
 /// - Drag across the chart to read any point.
@@ -105,7 +105,7 @@ struct WaitHistoryChart: View {
             style = Date.FormatStyle().hour().minute()
         case .week:
             style = Date.FormatStyle().weekday(.abbreviated).hour()
-        case .month:
+        case .month, .quarter:
             style = Date.FormatStyle().month(.abbreviated).day().hour()
         }
         style.timeZone = Self.parkTimeZone
@@ -227,7 +227,7 @@ struct WaitHistoryChart: View {
     }
 
     /// Tick positions on park-time boundaries: every 6 hours for 24H,
-    /// each midnight for 7D, each Monday for 30D.
+    /// each midnight for 7D, each Monday for 30D, the 1st of each month for 90D.
     private var xAxisValues: [Date] {
         let start = domain.lowerBound
         var ticks: [Date] = []
@@ -238,10 +238,15 @@ struct WaitHistoryChart: View {
                 if tick >= start, calendar.component(.hour, from: tick) % 6 == 0 { ticks.append(tick) }
                 tick = tick.addingTimeInterval(3600)
             }
-        case .week, .month:
+        case .week, .month, .quarter:
             var tick = calendar.startOfDay(for: start)
             while tick <= now {
-                let isTick = range == .week || calendar.component(.weekday, from: tick) == 2
+                let isTick: Bool
+                switch range {
+                case .week:    isTick = true
+                case .quarter: isTick = calendar.component(.day, from: tick) == 1
+                default:       isTick = calendar.component(.weekday, from: tick) == 2
+                }
                 if tick >= start, isTick { ticks.append(tick) }
                 guard let next = calendar.date(byAdding: .day, value: 1, to: tick) else { break }
                 tick = next
@@ -256,6 +261,7 @@ struct WaitHistoryChart: View {
         case .day:   style = Date.FormatStyle().hour(.defaultDigits(amPM: .abbreviated))
         case .week:  style = Date.FormatStyle().weekday(.abbreviated)
         case .month: style = Date.FormatStyle().month(.abbreviated).day()
+        case .quarter: style = Date.FormatStyle().month(.abbreviated)
         }
         style.timeZone = Self.parkTimeZone
         return date.formatted(style).uppercased()

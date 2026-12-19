@@ -42,6 +42,7 @@ describe("validateHistoryParams", () => {
     expect(bad(`name=${"x".repeat(121)}`)).toBe(false);
     expect(bad("id=not%20an%20id&range=day")).toBe(false);
     expect(bad("id=abc&range=year")).toBe(false);
+    expect(bad("id=abc&range=quarter")).toBe(true);
     expect(bad("name=Ride&since=tomorrow")).toBe(false);
     expect(bad("name=Ride&limit=5001")).toBe(false);
   });

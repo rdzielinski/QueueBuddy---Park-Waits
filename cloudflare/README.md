@@ -114,10 +114,10 @@ The same Worker samples every running ride every 10 minutes into D1 and
 serves it to the app's history chart:
 
 ```
-GET /history?id=<themeparks.wiki entity id>&range=day|week|month
+GET /history?id=<themeparks.wiki entity id>&range=day|week|month|quarter
 ```
 
-`day` returns 10-minute samples, `week` and `month` return hourly points
+`day` returns 10-minute samples, `week`, `month` and `quarter` (90 days) return hourly points
 (average, low, high). Gaps mean the ride was closed. Older app builds
 that send `name=` and `since=` still work.
 
