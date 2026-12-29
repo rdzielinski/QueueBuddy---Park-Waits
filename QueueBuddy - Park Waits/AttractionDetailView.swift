@@ -114,6 +114,8 @@ struct AttractionDetailView: View {
         .navigationBarBackButtonHidden(true)
         .toolbar(.hidden, for: .navigationBar)
         .swipeBackEnabled()
+        .railBack { dismiss() }
+        .claimsActivePark(parkId)
         .onAppear { reportShown?(.attraction(attraction)) }
         .sheet(item: $activeSheet) { sheet in
             switch sheet {

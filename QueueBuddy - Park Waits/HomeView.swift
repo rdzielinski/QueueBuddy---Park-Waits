@@ -15,6 +15,7 @@ struct HomeView: View {
     @AppStorage("userDisplayName") private var userDisplayName: String = ""
     @State private var showOnboarding = false
     @State private var showSettings = false
+    @State private var showParkOrder = false
     @State private var autoOpenedParkId: Int? = nil
 
     private var isSearching: Bool {
@@ -126,12 +127,17 @@ struct HomeView: View {
                                 resortSection(group: group)
                                     .padding(.bottom, 22)
                             }
+                            if !viewModel.resortGroups.isEmpty {
+                                reorderButton
+                                    .padding(.horizontal, 16)
+                            }
                         }
 
                         Color.clear.frame(height: 24)
                     }
                 }
                 .refreshable {
+                    location.recheckNearestPark()
                     await viewModel.refreshAllWaits()
                     #if os(iOS)
                     UINotificationFeedbackGenerator().notificationOccurred(.success)
@@ -164,6 +170,10 @@ struct HomeView: View {
             }
             .sheet(isPresented: $showSettings) {
                 SettingsView()
+            }
+            .sheet(isPresented: $showParkOrder) {
+                ParkOrderView()
+                    .environmentObject(viewModel)
             }
         }
         .onAppear {
@@ -514,6 +524,30 @@ struct HomeView: View {
             }
             .padding(.horizontal, 16)
         }
+    }
+
+    private var reorderButton: some View {
+        Button {
+            showParkOrder = true
+        } label: {
+            HStack(spacing: 8) {
+                Image(systemName: "arrow.up.arrow.down")
+                    .font(.system(size: 11, weight: .semibold))
+                Text("REORDER PARKS").tracking(1.5)
+            }
+            .font(DB.mono(11, weight: .semibold))
+            .foregroundStyle(DB.muted)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 12)
+            .background(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .stroke(DB.line, lineWidth: 1)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Reorder parks")
+        .accessibilityIdentifier("reorderParksButton")
     }
 
     private var loadingOverlay: some View {

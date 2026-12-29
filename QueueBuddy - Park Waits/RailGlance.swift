@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 // On the iPhone Duo's cover screen the system puts the tab bar in a rail
 // down the trailing edge, under the clock. The strip between the two is
@@ -7,6 +8,9 @@ import SwiftUI
 
 struct RailGlance: View {
     @EnvironmentObject var viewModel: WaitTimeViewModel
+    @Environment(\.railBackScope) private var scope
+    /// Height of the strip between the status items and the tab rail.
+    var height: CGFloat = 160
 
     private var parkIds: [Int] {
         if let id = viewModel.activeParkId { return [id] }
@@ -23,19 +27,52 @@ struct RailGlance: View {
     }
 
     var body: some View {
+        let canGoBack = RailBackStack.shared.canGoBack(scope: scope)
+        VStack(spacing: 8) {
+            // With the back button showing there is only room for two
+            // readings; the longest wait is the one to drop.
+            card(compact: canGoBack)
+            if canGoBack {
+                backButton
+                    .transition(.scale(scale: 0.6).combined(with: .opacity))
+            }
+        }
+        .frame(height: height, alignment: canGoBack ? .bottom : .center)
+        .animation(.easeInOut(duration: 0.2), value: canGoBack)
+    }
+
+    private var backButton: some View {
+        Button {
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            RailBackStack.shared.goBack(scope: scope)
+        } label: {
+            Image(systemName: "chevron.left")
+                .font(.system(size: 18, weight: .semibold))
+                .foregroundStyle(DB.text)
+                .frame(width: RailGlanceLayout.width, height: 42)
+                .background(DB.card2, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(accent.opacity(0.45)))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Back")
+        .accessibilityIdentifier("railBackButton")
+    }
+
+    private func card(compact: Bool) -> some View {
         let open = rides.filter { $0.is_open == true }
         let waits = open.compactMap(\.wait_time)
         let average = waits.isEmpty ? nil : waits.reduce(0, +) / waits.count
         let longest = waits.max()
 
-        VStack(spacing: 10) {
+        return VStack(spacing: compact ? 5 : 7) {
             MonoLabel(text: viewModel.activeParkId.map { DB.terminalCode(for: $0) } ?? "ALL",
                       color: accent, tracking: 2, size: 11)
             stat(average.map(String.init) ?? "--", "AVG")
-            stat(longest.map(String.init) ?? "--", "MAX")
+            if !compact { stat(longest.map(String.init) ?? "--", "MAX") }
             stat("\(open.count)", "OPEN")
         }
-        .padding(.vertical, 12)
+        .padding(.vertical, compact ? 8 : 10)
         .frame(maxWidth: .infinity)
         .background(DB.card, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(DB.line))
@@ -50,7 +87,7 @@ struct RailGlance: View {
     private func stat(_ value: String, _ label: String) -> some View {
         VStack(spacing: 1) {
             Text(value)
-                .font(DB.monoNumeral(20))
+                .font(DB.monoNumeral(18))
                 .foregroundStyle(DB.text)
                 .minimumScaleFactor(0.6)
                 .lineLimit(1)
@@ -69,9 +106,11 @@ extension View {
                 let inset = geo.safeAreaInsets.trailing
                 let height = geo.size.height + geo.safeAreaInsets.top + geo.safeAreaInsets.bottom
                 if inset >= 70, height > geo.size.width {
-                    RailGlance()
+                    let strip = RailGlanceLayout.strip(height: height)
+                    RailGlance(height: strip.height)
                         .frame(width: RailGlanceLayout.width)
-                        .position(x: geo.size.width + inset - RailGlanceLayout.railCenterFromEdge, y: RailGlanceLayout.centerY(height: height) - geo.safeAreaInsets.top)
+                        .position(x: geo.size.width + inset - RailGlanceLayout.railCenterFromEdge,
+                                  y: strip.midY - geo.safeAreaInsets.top)
                         .transition(.opacity)
                 }
             }
@@ -84,11 +123,13 @@ enum RailGlanceLayout {
     /// The system rail's centre line, measured from the screen's trailing edge.
     static let railCenterFromEdge: CGFloat = 48
 
-    /// Midpoint of the gap between the status items at the top of the rail
-    /// column and the tab rail anchored at its bottom.
-    static func centerY(height: CGFloat) -> CGFloat {
-        let statusBottom: CGFloat = 160
-        let railTop = height - 290
-        return (statusBottom + railTop) / 2
+    /// The free strip in the rail column, in screen coordinates. It starts
+    /// below the clock, the signal ring and the Dynamic Island (which grows
+    /// to about 222pt when it holds an activity) and ends above the tab rail.
+    static func strip(height: CGFloat) -> (midY: CGFloat, height: CGFloat) {
+        let top: CGFloat = 230
+        let bottom = height - 294
+        let h = max(bottom - top, 110)
+        return (bottom - h / 2, h)
     }
 }

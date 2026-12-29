@@ -156,9 +156,9 @@ struct ParkMapView: View {
     @State private var selectedAttraction: Attraction?
     @State private var selectedAttractionId: Int?
     @State private var cameraPosition: MapCameraPosition
-    /// Map zoom in metres per screen point. Zoomed out, pins are just
-    /// the ride icon so crowded areas stay readable; zoomed in, they add
-    /// the wait. Nil until the map reports its first camera.
+    /// Map zoom in metres per screen point. Zoomed out, pins stack the
+    /// wait under the ride icon so crowded areas stay readable; zoomed in,
+    /// they sit side by side. Nil until the map reports its first camera.
     @State private var metresPerPoint: Double?
     @State private var mapSize = CGSize(width: 400, height: 400)
     /// Last reported camera span, kept so a rotation or fold can
@@ -325,6 +325,8 @@ struct ParkMapView: View {
             }
             .padding(.horizontal)
         }
+        // Keep the chips out from under the Duo's status column.
+        .clipped()
     }
 
     // MARK: - Legend
@@ -506,8 +508,8 @@ private struct FilterChip: View {
 
 // MARK: - Attraction Pin
 //
-// Dark capsule with a wait/status-coloured ring. Zoomed out it holds
-// just the ride icon; zoomed in it adds the wait in monospace numerals.
+// Dark capsule with a wait/status-coloured ring. The wait always shows:
+// tagged under the icon at whole-park zoom, beside it once zoomed in.
 
 /// Map pin: the ride's own icon (same `AttractionGlyph` as the ride list
 /// and detail screen) next to its wait, or a status mark when it isn't
@@ -515,7 +517,7 @@ private struct FilterChip: View {
 private struct AttractionPin: View {
     let attraction: Attraction
     let parkId: Int
-    /// Zoomed in: show the wait or status mark beside the icon.
+    /// Zoomed in: wait beside the icon. Zoomed out: tagged underneath.
     var showsDetail = true
 
     private var bucket: WaitBucket {
@@ -536,18 +538,30 @@ private struct AttractionPin: View {
     }
 
     var body: some View {
-        HStack(spacing: 4) {
-            AttractionGlyph(
-                attractionId: attraction.id,
-                attractionType: attraction.type,
-                tint: DB.accent(for: parkId),
-                size: 18
-            )
-            .opacity(statusFilter == .open ? 1 : 0.55)
+        Group {
+            if showsDetail { wide } else { stacked }
+        }
+        .shadow(color: ringColor.opacity(0.5), radius: 4)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(accessibilityText)
+        .accessibilityAddTraits(.isButton)
+    }
 
-            if !showsDetail {
-                EmptyView()
-            } else if let wait {
+    private var glyph: some View {
+        AttractionGlyph(
+            attractionId: attraction.id,
+            attractionType: attraction.type,
+            tint: DB.accent(for: parkId),
+            size: 18
+        )
+        .opacity(statusFilter == .open ? 1 : 0.55)
+    }
+
+    /// Zoomed in: icon and wait side by side.
+    private var wide: some View {
+        HStack(spacing: 4) {
+            glyph
+            if let wait {
                 Text("\(wait)")
                     .font(DB.mono(11, weight: .bold))
                     .foregroundStyle(bucket.color)
@@ -559,17 +573,44 @@ private struct AttractionPin: View {
             }
         }
         .padding(.leading, 4)
-        .padding(.trailing, showsDetail && (wait != nil || statusFilter != .open) ? 7 : 4)
+        .padding(.trailing, wait != nil || statusFilter != .open ? 7 : 4)
         .frame(minHeight: 26)
         .background(
             Capsule()
                 .fill(DB.bg.opacity(0.92))
                 .overlay(Capsule().stroke(ringColor.opacity(0.75), lineWidth: 1.5))
         )
-        .shadow(color: ringColor.opacity(0.5), radius: 4)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(accessibilityText)
-        .accessibilityAddTraits(.isButton)
+    }
+
+    /// Whole-park zoom: the wait hangs under the icon as a solid tag, so
+    /// every time reads at a glance and the pin stays as narrow as before.
+    private var stacked: some View {
+        VStack(spacing: -4) {
+            glyph
+                .padding(4)
+                .background(
+                    Circle()
+                        .fill(DB.bg.opacity(0.92))
+                        .overlay(Circle().stroke(ringColor.opacity(0.75), lineWidth: 1.5))
+                )
+            if let wait {
+                Text("\(wait)")
+                    .font(DB.mono(11, weight: .heavy))
+                    .foregroundStyle(Color(hex: 0x0A0B0D))
+                    .fixedSize()
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 1)
+                    .background(Capsule().fill(bucket.color))
+                    .overlay(Capsule().stroke(DB.bg.opacity(0.9), lineWidth: 1))
+            } else if statusFilter != .open {
+                Image(systemName: iconForStatus)
+                    .font(.system(size: 8, weight: .heavy))
+                    .foregroundStyle(Color(hex: 0x0A0B0D))
+                    .padding(3)
+                    .background(Circle().fill(statusFilter.color))
+                    .overlay(Circle().stroke(DB.bg.opacity(0.9), lineWidth: 1))
+            }
+        }
     }
 
     private var accessibilityText: String {

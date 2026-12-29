@@ -28,7 +28,11 @@ private struct SwipeBackEnabler: UIViewControllerRepresentable {
 private extension UIViewController {
     func enableSwipeBackWhenPossible() {
         guard let navigationController else { return }
-        navigationController.interactivePopGestureRecognizer?.isEnabled = navigationController.viewControllers.count > 1
+        // Hiding the navigation bar switches the system's back swipe off.
+        // Turn it back on whenever there is something to go back to (never
+        // at the root, where an enabled recognizer can freeze the stack).
+        let canPop = navigationController.viewControllers.count > 1
+        navigationController.interactivePopGestureRecognizer?.isEnabled = canPop
         navigationController.interactivePopGestureRecognizer?.delegate = nil
     }
 }

@@ -19,6 +19,7 @@ struct SettingsView: View {
 
     @State private var draftName: String = ""
     @State private var showAISettings = false
+    @State private var showParkOrder = false
     @State private var showPrivacyPolicy = false
     @State private var showTerms = false
     @State private var showShareSheet = false
@@ -52,6 +53,7 @@ struct SettingsView: View {
                 }
             }
             .sheet(isPresented: $showAISettings) { AIKeySettingsView() }
+            .sheet(isPresented: $showParkOrder) { ParkOrderView().environmentObject(viewModel) }
             .sheet(isPresented: $showPrivacyPolicy) { PolicyView(kind: .privacy) }
             .sheet(isPresented: $showTerms) { PolicyView(kind: .terms) }
             .sheet(isPresented: $showShareSheet) {
@@ -191,6 +193,13 @@ struct SettingsView: View {
                 }
 
             Button {
+                showParkOrder = true
+            } label: {
+                Label("Park order", systemImage: "arrow.up.arrow.down")
+                    .foregroundStyle(DB.text)
+            }
+
+            Button {
                 confirmReset = true
             } label: {
                 Label("Replay welcome screens", systemImage: "arrow.uturn.left")
@@ -210,7 +219,7 @@ struct SettingsView: View {
         } header: {
             Text("App Behavior")
         } footer: {
-            Text("Background refresh lets QueueBuddy fetch new wait times while the app is closed.")
+            Text("Background refresh lets QueueBuddy fetch new wait times while the app is closed. It asks more often while a wait alert is set; iOS decides how often it actually runs.")
         }
     }
 

@@ -177,4 +177,41 @@ struct QueueBuddyTests {
         #expect(old.bucket == nil)
         #expect(old.samples.first?.wait == 45)
     }
+
+    @Test func parkOrderAppliesSavedOrderAndKeepsNewParksLast() {
+        let groups = [
+            ResortGroup(name: "Universal Orlando", parks: [Park(id: 64, name: "Islands"), Park(id: 65, name: "Studios"), Park(id: 334, name: "Epic")]),
+            ResortGroup(name: "Walt Disney World", parks: [Park(id: 8, name: "AK"), Park(id: 7, name: "HS"), Park(id: 5, name: "EPCOT"), Park(id: 6, name: "MK")]),
+        ]
+        // 334 and the Universal resort were never saved: they keep their
+        // relative place after everything the saved order names.
+        let sorted = ParkOrder.sorted(groups, resortOrder: ["Walt Disney World"], parkOrder: [6, 5, 65])
+        #expect(sorted.map(\.name) == ["Walt Disney World", "Universal Orlando"])
+        #expect(sorted[0].parks.map(\.id) == [6, 5, 8, 7])
+        #expect(sorted[1].parks.map(\.id) == [65, 64, 334])
+        #expect(ParkOrder.sorted(groups, resortOrder: [], parkOrder: []).flatMap(\.parks).map(\.id) == [64, 65, 334, 8, 7, 5, 6])
+    }
+
+    @Test func parkOrderRoundTripsThroughDefaults() throws {
+        let defaults = try #require(UserDefaults(suiteName: "qb.tests.parkOrder"))
+        defaults.removePersistentDomain(forName: "qb.tests.parkOrder")
+        let groups = [
+            ResortGroup(name: "A", parks: [Park(id: 1, name: "one"), Park(id: 2, name: "two")]),
+            ResortGroup(name: "B", parks: [Park(id: 3, name: "three")]),
+        ]
+        ParkOrder.save([groups[1], ResortGroup(name: "A", parks: groups[0].parks.reversed())], defaults: defaults)
+        let restored = ParkOrder.apply(to: groups, defaults: defaults)
+        #expect(restored.map(\.name) == ["B", "A"])
+        #expect(restored[1].parks.map(\.id) == [2, 1])
+        ParkOrder.reset(defaults: defaults)
+        #expect(ParkOrder.apply(to: groups, defaults: defaults).map(\.name) == ["A", "B"])
+    }
+
+    @MainActor @Test func waitsGoStaleAfterAFewMinutesAway() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        #expect(WaitTimeViewModel.isStale(lastRefresh: nil, now: now))
+        #expect(!WaitTimeViewModel.isStale(lastRefresh: now.addingTimeInterval(-60), now: now))
+        #expect(WaitTimeViewModel.isStale(lastRefresh: now.addingTimeInterval(-4 * 60), now: now))
+        #expect(WaitTimeViewModel.backgroundRefreshDelay(hasAlerts: true) < WaitTimeViewModel.backgroundRefreshDelay(hasAlerts: false))
+    }
 }

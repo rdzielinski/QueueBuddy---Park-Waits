@@ -59,6 +59,7 @@ struct FavoritedAttractionsView: View {
                     }
                 }
                 .refreshable {
+                    LocationManager.shared.recheckNearestPark()
                     await viewModel.refreshAllWaits()
                     triggerHaptic()
                 }

@@ -8,6 +8,58 @@ extension Park {
     }
 }
 
+/// The park's map, pushed from its detail screen. Draws its own header
+/// like the other pushed screens: the system navigation bar would put its
+/// back button in the Duo's rail column, on top of the glance card.
+struct ParkMapScreen: View {
+    @EnvironmentObject private var viewModel: WaitTimeViewModel
+    @Environment(\.dismiss) private var dismiss
+    let park: Park
+
+    private var attractions: [Attraction] {
+        viewModel.attractionsByPark[park.id] ?? StaticData.getStaticAttractions(for: park.id)
+    }
+
+    var body: some View {
+        ZStack {
+            DB.bg.ignoresSafeArea()
+            VStack(spacing: 8) {
+                HStack {
+                    Button {
+                        dismiss()
+                    } label: {
+                        HStack(spacing: 6) {
+                            Text("‹")
+                            Text(park.name.uppercased()).tracking(1.5).lineLimit(1)
+                        }
+                        .font(DB.mono(12))
+                        .foregroundStyle(DB.muted)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .background(
+                            Capsule().fill(Color.white.opacity(0.05))
+                                .overlay(Capsule().stroke(Color.white.opacity(0.08), lineWidth: 1))
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Back to \(park.name)")
+                    Spacer()
+                }
+                .padding(.horizontal, 14)
+                .padding(.top, 8)
+
+                ParkMapView(parkId: park.id, attractions: attractions)
+            }
+            .padding(.bottom, 8)
+        }
+        .navigationBarBackButtonHidden(true)
+        .toolbar(.hidden, for: .navigationBar)
+        .swipeBackEnabled()
+        .railBack { dismiss() }
+        .claimsActivePark(park.id)
+    }
+}
+
 struct ParkDetailView: View {
     @EnvironmentObject private var viewModel: WaitTimeViewModel
     @Environment(\.dismiss) private var dismiss
@@ -213,10 +265,6 @@ struct ParkDetailView: View {
         }
     }
 
-    private var mapAttractions: [Attraction] {
-        viewModel.attractionsByPark[park.id] ?? StaticData.getStaticAttractions(for: park.id)
-    }
-
     private func landColor(for name: String) -> Color {
         // Simple stable hash → hue mapping so each land reads distinct.
         let h = abs(name.hashValue) % 360
@@ -259,6 +307,7 @@ struct ParkDetailView: View {
                 }
             }
             .refreshable {
+                LocationManager.shared.recheckNearestPark()
                 async let weather: Void = viewModel.fetchWeather(for: park)
                 async let waits: Void = viewModel.refreshPark(park)
                 _ = await (weather, waits)
@@ -275,6 +324,7 @@ struct ParkDetailView: View {
         .navigationBarBackButtonHidden(true)
             .toolbar(.hidden, for: .navigationBar)
             .swipeBackEnabled()
+            .railBack(enabled: !isParksDetailRoot) { dismiss() }
         .sheet(item: $attractionForNotification) { attraction in
             NotificationSettingView(attraction: attraction)
                 .environmentObject(viewModel)
@@ -282,15 +332,10 @@ struct ParkDetailView: View {
         .task {
             await viewModel.fetchWeather(for: park)
         }
+        .claimsActivePark(park.id)
         .onAppear {
             loadLandOverrides()
-            viewModel.activeParkId = park.id
             reportShown?(.park(park))
-        }
-        .onDisappear {
-            if viewModel.activeParkId == park.id {
-                viewModel.activeParkId = nil
-            }
         }
     }
 
@@ -468,9 +513,7 @@ struct ParkDetailView: View {
             .accessibilityLabel("Add the shortest open waits at \(park.name) to My Day")
 
             NavigationLink {
-                ParkMapView(parkId: park.id, attractions: mapAttractions)
-                    .navigationTitle(park.name)
-                    .navigationBarTitleDisplayMode(.inline)
+                ParkMapScreen(park: park)
             } label: {
                     Label("Map", systemImage: "map.fill")
                         .font(DB.mono(11, weight: .semibold))

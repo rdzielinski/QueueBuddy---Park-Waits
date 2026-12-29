@@ -36,6 +36,17 @@ final class LocationManager: NSObject, ObservableObject {
         }
     }
 
+    /// Take a fresh fix if location is already allowed. Never prompts, so
+    /// it is safe to call from a refresh or when the app comes forward.
+    func recheckNearestPark() {
+        switch manager.authorizationStatus {
+        case .authorizedWhenInUse, .authorizedAlways:
+            manager.requestLocation()
+        default:
+            break
+        }
+    }
+
     /// Return the park whose coordinate is within `parkRadius` of `location`, if any.
     func nearestPark(to location: CLLocation) -> (park: Park, distance: CLLocationDistance)? {
         let groups = StaticData.buildResortGroups()

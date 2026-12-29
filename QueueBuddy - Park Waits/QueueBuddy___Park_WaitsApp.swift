@@ -104,6 +104,10 @@ struct ThemeParkTimesApp: App {
                     switch newPhase {
                     case .active:
                         viewModel.startForegroundAutoRefresh()
+                        // Back from the lock screen or another app: the
+                        // waits and the "you're at" park may both be old.
+                        LocationManager.shared.recheckNearestPark()
+                        Task { await viewModel.refreshIfStale() }
                     case .background, .inactive:
                         viewModel.stopForegroundAutoRefresh()
                         // Re-arm the BG refresh — submitting on background

@@ -64,9 +64,17 @@ class WaitTimeViewModel: ObservableObject {
     static let backgroundDataRefreshTaskId = "Dzielinski.QueueBuddy---Park-Waits.datarefresh"
     private var timerTask: Task<Void, Error>?
     private var foregroundRefreshTask: Task<Void, Never>?
-    /// How often to auto-refresh while the app is foregrounded. Lower than
-    /// the BG refresh cadence so an active Live Activity stays current.
-    private static let foregroundRefreshInterval: TimeInterval = 5 * 60
+    /// How often to auto-refresh while the app is foregrounded. Faster
+    /// when a wait alert is set, so the alert fires close to the moment
+    /// the ride crosses its threshold.
+    private var foregroundRefreshInterval: TimeInterval {
+        notificationPreferences.isEmpty ? 5 * 60 : 2 * 60
+    }
+    /// When live waits last came back for at least one park.
+    private(set) var lastLiveRefreshAt: Date?
+    private var isRefreshingAll = false
+    /// Coming back to the app after this long refreshes straight away.
+    static let staleAfter: TimeInterval = 3 * 60
     private let api = ThemeParkAPI.shared
     private var lastShortcutRoster: Int?
     /// Resolves to whichever AI provider the user has selected in
@@ -130,7 +138,7 @@ class WaitTimeViewModel: ObservableObject {
         isLoading = true
         errorMessage = nil
         do {
-            let groups = try await api.fetchResortGroups()
+            let groups = ParkOrder.apply(to: try await api.fetchResortGroups())
             self.resortGroups = groups
 
             // Pre-populate all parks. Use offline-first data (typical waits) when
@@ -183,6 +191,7 @@ class WaitTimeViewModel: ObservableObject {
             }
 
             if !results.isEmpty {
+                lastLiveRefreshAt = Date()
                 NetworkMonitor.shared.markSuccessfulSync()
                 updateSharedCache()
             }
@@ -292,6 +301,8 @@ class WaitTimeViewModel: ObservableObject {
             await loadInitialData()
             return
         }
+        isRefreshingAll = true
+        defer { isRefreshingAll = false }
 
         let apiRef = api
         let results: [(Int, [Attraction])] = await withTaskGroup(of: (Int, [Attraction])?.self) { group in
@@ -323,6 +334,7 @@ class WaitTimeViewModel: ObservableObject {
         }
 
         if !results.isEmpty {
+            lastLiveRefreshAt = Date()
             NetworkMonitor.shared.markSuccessfulSync()
             updateSharedCache()
         }
@@ -330,6 +342,21 @@ class WaitTimeViewModel: ObservableObject {
         await refreshParkSchedules(parks: allParks)
         await checkAndSendAttractionNotifications()
         refreshActiveLiveActivity()
+    }
+
+    /// True when the waits on screen are older than `staleAfter`.
+    static func isStale(lastRefresh: Date?, now: Date = Date(), after: TimeInterval = staleAfter) -> Bool {
+        guard let lastRefresh else { return true }
+        return now.timeIntervalSince(lastRefresh) >= after
+    }
+
+    /// Called when the app comes back to the front. The repeating timer
+    /// sleeps a full interval before its first fetch, so without this a
+    /// return from the lock screen showed old waits for minutes.
+    func refreshIfStale() async {
+        guard !isLoading, !isRefreshingAll, !resortGroups.isEmpty,
+              Self.isStale(lastRefresh: lastLiveRefreshAt) else { return }
+        await refreshAllWaits()
     }
 
     /// Refresh today's schedule (open/close, LL purchases, Early Entry) for
@@ -435,7 +462,9 @@ class WaitTimeViewModel: ObservableObject {
             return
         }
         let request = BGAppRefreshTaskRequest(identifier: backgroundAppRefreshTaskId)
-        let earliest = Date(timeIntervalSinceNow: 10 * 60)
+        // Ask sooner when a wait alert is set. iOS treats this as the
+        // earliest it may wake the app, not a promise that it will.
+        let earliest = Date(timeIntervalSinceNow: backgroundRefreshDelay(hasAlerts: hasSavedAlerts))
         request.earliestBeginDate = earliest
         do {
             try BGTaskScheduler.shared.submit(request)
@@ -449,6 +478,18 @@ class WaitTimeViewModel: ObservableObject {
         }
     }
 
+    static func backgroundRefreshDelay(hasAlerts: Bool) -> TimeInterval {
+        hasAlerts ? 5 * 60 : 10 * 60
+    }
+
+    /// Whether any wait alert is saved. Read from storage because the
+    /// background task schedules from a static context.
+    private static var hasSavedAlerts: Bool {
+        guard let data = UserDefaults.standard.data(forKey: "notifications"),
+              let saved = try? JSONDecoder().decode([NotificationPreference].self, from: data) else { return false }
+        return !saved.isEmpty
+    }
+
     // MARK: - Foreground auto-refresh
 
     /// Start a repeating foreground refresh while the app is active. The
@@ -459,7 +500,7 @@ class WaitTimeViewModel: ObservableObject {
         foregroundRefreshTask?.cancel()
         foregroundRefreshTask = Task { @MainActor in
             while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: UInt64(Self.foregroundRefreshInterval * 1_000_000_000))
+                try? await Task.sleep(nanoseconds: UInt64(self.foregroundRefreshInterval * 1_000_000_000))
                 if Task.isCancelled { return }
                 await self.refreshAllWaits()
             }
@@ -610,6 +651,9 @@ class WaitTimeViewModel: ObservableObject {
         if let data = try? JSONEncoder().encode(notificationPreferences) {
             UserDefaults.standard.set(data, forKey: "notifications")
         }
+        // The refresh cadence depends on whether any alert is set.
+        Self.scheduleNextAppRefresh()
+        if foregroundRefreshTask != nil { startForegroundAutoRefresh() }
     }
 
     private func loadNotificationPreferences() {
