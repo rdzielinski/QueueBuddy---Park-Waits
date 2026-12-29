@@ -163,7 +163,7 @@ struct SettingsView: View {
             Text("Notifications")
         } footer: {
             Text(notificationsEnabled
-                 ? "Quiet hours silence push banners during the chosen window. The in-app Alerts feed still records events."
+                 ? "Wait alerts are sent by QueueBuddy's server, so they arrive with the app closed. Quiet hours silence them during the chosen window."
                  : "All push notifications are muted. Per-attraction alerts you've set up will resume when you turn this back on.")
         }
     }

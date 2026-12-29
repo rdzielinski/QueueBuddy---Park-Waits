@@ -647,10 +647,20 @@ class WaitTimeViewModel: ObservableObject {
         saveNotificationPreferences()
     }
 
+    /// Hand the current alert list to the push worker (see
+    /// `AlertPushBackend`). Cheap to call: it only sends when it changed.
+    func syncAlertsToWorker() {
+        let preferences = notificationPreferences
+        Task.detached(priority: .utility) {
+            await AlertPushBackend.sync(preferences: preferences)
+        }
+    }
+
     private func saveNotificationPreferences() {
         if let data = try? JSONEncoder().encode(notificationPreferences) {
             UserDefaults.standard.set(data, forKey: "notifications")
         }
+        syncAlertsToWorker()
         // The refresh cadence depends on whether any alert is set.
         Self.scheduleNextAppRefresh()
         if foregroundRefreshTask != nil { startForegroundAutoRefresh() }

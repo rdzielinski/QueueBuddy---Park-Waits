@@ -154,3 +154,27 @@ built around that (details in `src/history.ts`):
 
 If `lastTickAt` is more than about 20 minutes old during park hours, the
 sampler is not running: check `npx wrangler tail`.
+
+## Wait alerts
+
+The app can only check waits while iOS lets it run. So the app hands its
+alert list to the worker, and the worker sends the notification.
+
+- `POST /alerts/sync` replaces one phone's alerts:
+  `{ deviceToken, environment: "production" | "sandbox", timeZone,
+  quietStart?, quietEnd?, alerts: [{ entityId, parkUUID, name, threshold }] }`.
+  An empty `alerts` list removes the phone. `POST /alerts/remove
+  { deviceToken }` does the same.
+- Every other minute the per-minute cron reads every alert, fetches each
+  park that has one, and pushes on an edge: the wait crossing to at or
+  below the threshold, the ride going down, the ride coming back.
+- `environment` picks the APNs host per phone, so a build run from Xcode
+  (sandbox token) and a TestFlight build (production token) both work
+  against the same deployment. `APNS_HOST` only affects Live Activities.
+- A phone whose token APNs rejects is removed. Quiet hours are applied in
+  the phone's own time zone.
+- `GET /health` reports `alerts: { pushes, devices, alerts }`. Set
+  `ALERT_PUSHES = "off"` in `wrangler.toml` to stop sending.
+
+The tables are `alert_devices` and `alert_subs` in the history database
+(`schema.sql`). A check writes only the rows whose state changed.

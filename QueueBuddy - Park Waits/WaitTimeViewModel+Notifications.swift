@@ -39,6 +39,8 @@ extension WaitTimeViewModel {
             currentWait: wait,
             threshold: preference.thresholdMinutes
         ) else { return }
+        // The worker sends this one; posting it here too would double up.
+        guard !AlertPushBackend.handlesRemotely(attractionId: preference.id) else { return }
         await postNotification(
             title: "QueueBuddy Alert",
             body: "\(attraction.name) is now at \(wait) min wait or less!",
@@ -55,6 +57,15 @@ extension WaitTimeViewModel {
         let backKey = "back-\(attraction.id)"
         let isFirstSampleDown = !NotificationDedupStore.hasStateRecorded(forKey: downKey)
         let isFirstSampleBack = !NotificationDedupStore.hasStateRecorded(forKey: backKey)
+
+        // The worker sends down / back-open pushes for rides it holds.
+        // Keep the local edge state current so nothing fires late if the
+        // alert ever falls back to local checks.
+        if AlertPushBackend.handlesRemotely(attractionId: attraction.id) {
+            _ = NotificationDedupStore.shouldFire(key: downKey, isActive: isDown)
+            _ = NotificationDedupStore.shouldFire(key: backKey, isActive: isOperating)
+            return
+        }
 
         if NotificationDedupStore.shouldFire(key: downKey, isActive: isDown) {
             let detail = status == "REFURBISHMENT" ? "is under refurbishment" : "just went down"

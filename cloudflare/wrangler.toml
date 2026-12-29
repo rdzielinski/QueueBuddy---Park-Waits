@@ -66,6 +66,8 @@ HISTORY_SAMPLING = "on"
 # UTC. D1's free cap is 100,000 a day for the whole account; a normal
 # day uses well under half of this budget.
 HISTORY_DAILY_WRITE_BUDGET = "60000"
+# Set to "off" to stop wait-alert pushes without redeploying code.
+ALERT_PUSHES = "on"
 # APNS_BUNDLE_ID, APNS_TEAM_ID, APNS_KEY_ID — set as secrets too. They
 # aren't sensitive in the same way as the key, but keeping them out of
 # wrangler.toml means we don't accidentally commit the wrong account's

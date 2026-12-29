@@ -47,6 +47,30 @@ CREATE TABLE IF NOT EXISTS usage_daily (
   last_tick_at INTEGER NOT NULL
 ) WITHOUT ROWID;
 
+-- Wait alerts pushed by the worker (src/alerts.ts). One row per phone.
+-- quiet_start/quiet_end are minutes from local midnight, NULL when off.
+CREATE TABLE IF NOT EXISTS alert_devices (
+  device_token TEXT PRIMARY KEY,
+  environment TEXT NOT NULL,
+  time_zone TEXT NOT NULL,
+  quiet_start INTEGER,
+  quiet_end INTEGER,
+  updated_at INTEGER NOT NULL
+) WITHOUT ROWID;
+
+-- One row per alert. below/down are the edge state from the last check
+-- (NULL until the first one), so each crossing notifies once.
+CREATE TABLE IF NOT EXISTS alert_subs (
+  device_token TEXT NOT NULL,
+  entity_id TEXT NOT NULL,
+  park_uuid TEXT NOT NULL,
+  name TEXT NOT NULL,
+  threshold INTEGER NOT NULL,
+  below INTEGER,
+  down INTEGER,
+  PRIMARY KEY (device_token, entity_id)
+) WITHOUT ROWID;
+
 -- The v1 table: one row per ride every 5 minutes, never pruned, keyed by
 -- name, with a duplicate index. Nothing reads it any more.
 DROP TABLE IF EXISTS wait_samples;

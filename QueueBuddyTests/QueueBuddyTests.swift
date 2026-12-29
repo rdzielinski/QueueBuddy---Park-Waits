@@ -214,4 +214,33 @@ struct QueueBuddyTests {
         #expect(WaitTimeViewModel.isStale(lastRefresh: now.addingTimeInterval(-4 * 60), now: now))
         #expect(WaitTimeViewModel.backgroundRefreshDelay(hasAlerts: true) < WaitTimeViewModel.backgroundRefreshDelay(hasAlerts: false))
     }
+
+    @Test func alertPayloadCarriesOnlyRidesTheWorkerCanFollow() {
+        let prefs = [
+            NotificationPreference(id: 138, attractionName: "Space Mountain", thresholdMinutes: 30),
+            NotificationPreference(id: 999, attractionName: "Unmapped Ride", thresholdMinutes: 15),
+        ]
+        let lookup: (Int) -> (entityId: String, parkUUID: String)? = { $0 == 138 ? ("entity-138", "park-mk") : nil }
+        let built = AlertPushBackend.payload(
+            deviceToken: "abc", preferences: prefs, notificationsEnabled: true,
+            quietHours: (start: 1320, end: 480), timeZone: TimeZone(identifier: "America/Chicago")!, lookup: lookup
+        )
+        #expect(built.handledIds == [138])
+        #expect(built.payload.alerts == [.init(entityId: "entity-138", parkUUID: "park-mk", name: "Space Mountain", threshold: 30)])
+        #expect(built.payload.timeZone == "America/Chicago")
+        #expect(built.payload.quietStart == 1320 && built.payload.quietEnd == 480)
+
+        // Notifications off: an empty list, which removes the phone.
+        let off = AlertPushBackend.payload(
+            deviceToken: "abc", preferences: prefs, notificationsEnabled: false, quietHours: nil, lookup: lookup
+        )
+        #expect(off.payload.alerts.isEmpty && off.handledIds.isEmpty && off.payload.quietStart == nil)
+    }
+
+    @Test func alertedRidesResolveToWorkerIds() {
+        // Space Mountain: the worker needs both ids to follow it.
+        let detail = StaticData.getAttractionDetails()[138]
+        #expect(detail?.tpwUuid == "b2260923-9315-40fd-9c6b-44dd811dbe64")
+        #expect(detail.flatMap { StaticData.parkUUIDByInternalId[$0.parkId] } == "75ea578a-adc8-4116-a54d-dccb60765ef9")
+    }
 }

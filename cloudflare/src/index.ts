@@ -5,6 +5,7 @@ import {
   sampleAllParks, queryHistory, resolveEntityId, readUsage,
   DEFAULT_DAILY_WRITE_BUDGET, RANGE_SECONDS, type HistoryRange,
 } from "./history";
+import { alertCounts, checkAlerts, removeDevice, syncDevice, validateSync } from "./alerts";
 import type { ContentState, RegisteredActivity } from "./types";
 
 /**
@@ -16,6 +17,10 @@ import type { ContentState, RegisteredActivity } from "./types";
  *     POST /register   { attractionId, parkUUID, pushToken, activityId,
  *                        attractionName, parkAccentHex, startedAt }
  *     POST /unregister { pushToken }
+ *     POST /alerts/sync   { deviceToken, environment, timeZone,
+ *                           quietStart?, quietEnd?, alerts: [...] }
+ *                         replaces that phone's wait alerts (see alerts.ts)
+ *     POST /alerts/remove { deviceToken }
  *     GET  /history?id=<entity>&range=day|week|month|quarter
  *     GET  /health
  *
@@ -27,6 +32,8 @@ import type { ContentState, RegisteredActivity } from "./types";
  *     3. For each active activity, send a Live Activity push if the
  *        wait or status changed since the last push
  *     4. Drop tokens that APNs reports as expired (410 Gone)
+ *   and, every other minute, check the wait alerts and push the ones
+ *   that crossed their threshold.
  */
 
 /** Workers Rate Limiting binding. Counts live at the edge, not in KV. */
@@ -45,7 +52,12 @@ export interface Env extends ApnsEnv {
   HISTORY_SAMPLING?: string;
   /** Rows the sampler may write per UTC day before it stops itself. */
   HISTORY_DAILY_WRITE_BUDGET?: string;
+  /** "off" stops alert pushes without a code change. */
+  ALERT_PUSHES?: string;
 }
+
+/** Alerts are checked on minutes divisible by this. */
+const ALERT_CHECK_EVERY_MINUTES = 2;
 
 /** The every-10-minutes history cron, as written in wrangler.toml. */
 const HISTORY_CRON = "*/10 * * * *";
@@ -101,6 +113,20 @@ export default {
     if (request.method === "POST" && url.pathname === "/unregister") {
       return handleUnregister(request, storage);
     }
+    if (request.method === "POST" && url.pathname === "/alerts/sync") {
+      const limited = await rateLimit(request, env.REGISTER_LIMITER);
+      if (limited) return limited;
+      return handleAlertSync(request, env);
+    }
+    if (request.method === "POST" && url.pathname === "/alerts/remove") {
+      const limited = await rateLimit(request, env.REGISTER_LIMITER);
+      if (limited) return limited;
+      const body = await safeJson<{ deviceToken?: string }>(request);
+      const token = body?.deviceToken?.toLowerCase() ?? "";
+      if (!/^[0-9a-f]{64,200}$/.test(token)) return badRequest("bad deviceToken");
+      await removeDevice(env.HISTORY_DB, token);
+      return json({ ok: true });
+    }
     if (request.method === "GET" && url.pathname === "/history") {
       const limited = await rateLimit(request, env.HISTORY_LIMITER);
       if (limited) return limited;
@@ -120,6 +146,8 @@ export default {
       ctx.waitUntil(runHistoryTick(env));
     } else {
       ctx.waitUntil(runCronTick(env));
+      const minute = new Date(event.scheduledTime).getUTCMinutes();
+      if (minute % ALERT_CHECK_EVERY_MINUTES === 0) ctx.waitUntil(runAlertTick(env));
     }
   },
 };
@@ -159,6 +187,22 @@ async function handleRegister(request: Request, storage: Storage): Promise<Respo
     `name="${body.attractionName}" tokenLen=${body.pushToken.length} activityId=${body.activityId}`,
   );
   return Response.json({ ok: true });
+}
+
+async function handleAlertSync(request: Request, env: Env): Promise<Response> {
+  const parsed = validateSync(await safeJson<unknown>(request));
+  if (!parsed.ok) {
+    console.warn(`alerts sync rejected: ${parsed.error}`);
+    return badRequest(parsed.error);
+  }
+  try {
+    const result = await syncDevice(env.HISTORY_DB, parsed.value);
+    console.log(`alerts sync ok: ${result.alerts} alert(s), ${parsed.value.environment}`);
+    return json({ ok: true, alerts: result.alerts, checkEveryMinutes: ALERT_CHECK_EVERY_MINUTES });
+  } catch (err) {
+    console.error("alerts sync failed:", err);
+    return json({ ok: false, error: "storage error" }, { status: 500 });
+  }
 }
 
 async function handleUnregister(request: Request, storage: Storage): Promise<Response> {
@@ -229,7 +273,15 @@ async function handleHealth(env: Env): Promise<Response> {
       history = { error: err instanceof Error ? err.message : String(err) };
     }
   }
-  return json({ ok, configured, history }, { status: ok ? 200 : 503, cacheSeconds: ok ? 60 : 0 });
+  let alerts: unknown = null;
+  if (env.HISTORY_DB) {
+    try {
+      alerts = { pushes: env.ALERT_PUSHES === "off" ? "off" : "on", ...(await alertCounts(env.HISTORY_DB)) };
+    } catch (err) {
+      alerts = { error: err instanceof Error ? err.message : String(err) };
+    }
+  }
+  return json({ ok, configured, history, alerts }, { status: ok ? 200 : 503, cacheSeconds: ok ? 60 : 0 });
 }
 
 function authorizedDebug(request: Request, env: Env): boolean {
@@ -329,6 +381,23 @@ async function runHistoryTick(env: Env): Promise<void> {
     );
   } catch (err) {
     console.error("history tick failed:", err);
+  }
+}
+
+/** Every other minute: send the wait alerts that crossed an edge. */
+async function runAlertTick(env: Env): Promise<void> {
+  if (env.ALERT_PUSHES === "off") return;
+  try {
+    const r = await checkAlerts(env.HISTORY_DB, env);
+    if (r.alerts > 0) {
+      console.log(
+        `alert tick: ${r.alerts} alert(s) across ${r.parks} park(s), sent ${r.sent}` +
+        (r.failed ? `, failed ${r.failed}` : "") +
+        (r.removedDevices ? `, removed ${r.removedDevices} device(s)` : ""),
+      );
+    }
+  } catch (err) {
+    console.error("alert tick failed:", err);
   }
 }
 

@@ -7,6 +7,7 @@ import GoogleMobileAds
 
 @main
 struct ThemeParkTimesApp: App {
+    @UIApplicationDelegateAdaptor(QueueBuddyAppDelegate.self) private var appDelegate
     @StateObject private var viewModel = WaitTimeViewModel()
 
     static func registerBackgroundTasks() {
@@ -99,6 +100,10 @@ struct ThemeParkTimesApp: App {
                     await viewModel.loadInitialData()
                     WaitTimeViewModel.scheduleNextAppRefresh()
                     viewModel.startForegroundAutoRefresh()
+                    viewModel.syncAlertsToWorker()
+                }
+                .onReceive(NotificationCenter.default.publisher(for: .alertPushTokenChanged)) { _ in
+                    viewModel.syncAlertsToWorker()
                 }
                 .onChange(of: scenePhase) { _, newPhase in
                     switch newPhase {
@@ -110,6 +115,9 @@ struct ThemeParkTimesApp: App {
                         Task { await viewModel.refreshIfStale() }
                     case .background, .inactive:
                         viewModel.stopForegroundAutoRefresh()
+                        // Picks up Settings changes (quiet hours, the
+                        // notifications switch); a no-op when unchanged.
+                        viewModel.syncAlertsToWorker()
                         // Re-arm the BG refresh — submitting on background
                         // is the documented place to ensure the next slot
                         // is queued before the OS suspends us.

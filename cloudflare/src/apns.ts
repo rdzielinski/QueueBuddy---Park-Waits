@@ -163,6 +163,68 @@ export async function sendLiveActivityUpdate(opts: {
   return { ok: false, status: res.status, reason };
 }
 
+/**
+ * Send one ordinary (banner + sound) notification to a device token.
+ *
+ * `environment` picks the APNs host per device: a build installed from
+ * Xcode gets a sandbox token that the production host rejects, and the
+ * other way round. The same .p8 key signs for both.
+ *
+ * `collapseId` makes a newer alert about the same thing replace the
+ * older one in Notification Center instead of stacking.
+ */
+export async function sendAlert(opts: {
+  env: ApnsEnv;
+  environment: "production" | "sandbox";
+  deviceToken: string;
+  title: string;
+  body: string;
+  collapseId?: string;
+  threadId?: string;
+  /** UNIX seconds after which APNs should give up delivering. */
+  expiresAt?: number;
+  data?: Record<string, string>;
+}): Promise<ApnsResult> {
+  let jwt: string;
+  try {
+    jwt = await getProviderJwt(opts.env);
+  } catch (err) {
+    return { ok: false, status: 0, reason: err instanceof Error ? err.message : String(err) };
+  }
+  const host = opts.environment === "sandbox" ? "api.sandbox.push.apple.com" : "api.push.apple.com";
+  const headers: Record<string, string> = {
+    authorization: `bearer ${jwt}`,
+    "apns-topic": opts.env.APNS_BUNDLE_ID,
+    "apns-push-type": "alert",
+    "apns-priority": "10",
+    "content-type": "application/json",
+  };
+  if (opts.collapseId) headers["apns-collapse-id"] = opts.collapseId.slice(0, 64);
+  if (opts.expiresAt) headers["apns-expiration"] = String(opts.expiresAt);
+
+  const payload = {
+    aps: {
+      alert: { title: opts.title, body: opts.body },
+      sound: "default",
+      ...(opts.threadId ? { "thread-id": opts.threadId } : {}),
+    },
+    ...(opts.data ?? {}),
+  };
+  const res = await fetchApnsWithRetry(`https://${host}/3/device/${opts.deviceToken}`, {
+    method: "POST",
+    headers,
+    body: JSON.stringify(payload),
+  });
+  if (res.ok) return { ok: true, status: res.status };
+  let reason: string | undefined;
+  try {
+    reason = ((await res.json()) as { reason?: string }).reason;
+  } catch {
+    /* non-JSON body, ignore */
+  }
+  return { ok: false, status: res.status, reason };
+}
+
 async function fetchApnsWithRetry(input: RequestInfo | URL, init: RequestInit, attempts = 2): Promise<Response> {
   let lastError: unknown;
   for (let attempt = 1; attempt <= attempts; attempt++) {
