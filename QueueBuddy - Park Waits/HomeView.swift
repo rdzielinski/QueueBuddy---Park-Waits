@@ -133,6 +133,11 @@ struct HomeView: View {
                             }
                         }
 
+                        DataSourceCredits()
+                            .frame(maxWidth: .infinity)
+                            .padding(.horizontal, 16)
+                            .padding(.top, 18)
+
                         Color.clear.frame(height: 24)
                     }
                 }

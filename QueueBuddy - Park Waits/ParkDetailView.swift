@@ -62,6 +62,25 @@ struct ParkMapScreen: View {
     }
 }
 
+/// Drops the tips that send people to a ride that is closed for
+/// refurbishment, so a year-long closure doesn't keep getting recommended.
+enum ParkTipFilter {
+    static func tips(_ tips: [String], skippingRides closedRides: [String]) -> [String] {
+        let closed = closedRides.flatMap { ride -> [String] in
+            let name = StaticData.normalizeAttractionName(ride)
+            // Tips use the everyday name: "Carousel of Progress", not
+            // "Walt Disney's Carousel of Progress".
+            let short = ["walt disneys ", "the "].reduce(name) { $0.hasPrefix($1) ? String($0.dropFirst($1.count)) : $0 }
+            return [name, short]
+        }.filter { !$0.isEmpty }
+        guard !closed.isEmpty else { return tips }
+        return tips.filter { tip in
+            let text = StaticData.normalizeAttractionName(tip)
+            return !closed.contains { text.contains($0) }
+        }
+    }
+}
+
 struct ParkDetailView: View {
     @EnvironmentObject private var viewModel: WaitTimeViewModel
     @Environment(\.dismiss) private var dismiss
@@ -207,7 +226,11 @@ struct ParkDetailView: View {
     }
 
     private func currentTip() -> String? {
-        guard let tips = parkTips[park.id], !tips.isEmpty else { return nil }
+        let closed = (viewModel.attractionsByPark[park.id] ?? [])
+            .filter { ($0.status ?? "").uppercased() == "REFURBISHMENT" }
+            .map(\.name)
+        let tips = ParkTipFilter.tips(parkTips[park.id] ?? [], skippingRides: closed)
+        guard !tips.isEmpty else { return nil }
         return tips[tipIndex % tips.count]
     }
 
@@ -304,6 +327,11 @@ struct ParkDetailView: View {
                                 .padding(.bottom, 18)
                         }
                     }
+
+                    DataSourceCredits()
+                        .frame(maxWidth: .infinity)
+                        .padding(.horizontal, 16)
+                        .padding(.top, 4)
 
                     Color.clear.frame(height: 24)
                 }

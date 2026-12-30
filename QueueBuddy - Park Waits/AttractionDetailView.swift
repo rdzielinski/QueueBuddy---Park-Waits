@@ -611,13 +611,21 @@ struct AttractionDetailView: View {
         if hasHours || hasReturnTime {
             VStack(alignment: .leading, spacing: 10) {
                 MonoLabel(text: "→ TODAY", color: DB.muted)
-                HStack(spacing: 10) {
-                    if hasHours { operatingHoursChip }
-                    if hasReturnTime { returnTimeChip }
-                    Spacer()
+                // Side by side when both fit on one line; stacked on the
+                // narrow cover screen so neither label wraps inside its chip.
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 10) { liveStatusChips }
+                    VStack(alignment: .leading, spacing: 8) { liveStatusChips }
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
+    }
+
+    @ViewBuilder
+    private var liveStatusChips: some View {
+        if attraction.operatingStart != nil || attraction.operatingEnd != nil { operatingHoursChip }
+        if attraction.returnTime != nil { returnTimeChip }
     }
 
     @ViewBuilder
@@ -651,20 +659,7 @@ struct AttractionDetailView: View {
     @ViewBuilder
     private var returnTimeChip: some View {
         if let rt = attraction.returnTime {
-            let label: String = {
-                switch rt.state {
-                case .available:
-                    if let start = rt.returnStart {
-                        let f = UserPreferences.timeFormatter()
-                        return "LL available · return \(f.string(from: start).lowercased())"
-                    }
-                    return "LL available"
-                case .temporarilyFull:
-                    return "LL paused"
-                case .finished:
-                    return "LL sold out"
-                }
-            }()
+            let label = rt.chipLabel(compact: false, time: UserPreferences.timeFormatter())
             let tone: Color = rt.state == .available ? DB.green : DB.muted
             HStack(spacing: 6) {
                 Image(systemName: rt.state == .available ? "bolt.fill" : "bolt.slash")

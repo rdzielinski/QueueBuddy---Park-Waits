@@ -381,4 +381,80 @@ struct QueueBuddyTests {
         #expect(decoded == [NotificationPreference(id: 138, attractionName: "Space Mountain", thresholdMinutes: 30)])
         #expect(decoded.first?.followsPersonalBest == nil)
     }
+
+    @Test func singlePassRidesDecodeWithTheirPrice() throws {
+        // Three rides in the shape the live feed sends: a Single Pass ride
+        // on sale, one sold out (copied from 2026-12-30), and a Multi Pass ride.
+        let json = #"""
+        {"liveData":[
+          {"id":"a","name":"TRON Lightcycle / Run","entityType":"ATTRACTION","status":"OPERATING",
+           "queue":{"STANDBY":{"waitTime":70},"PAID_RETURN_TIME":{"price":{"amount":2500,"currency":"USD","formatted":"$25.00"},"state":"AVAILABLE","returnStart":"2026-12-30T15:35:00-05:00","returnEnd":"2026-12-30T16:35:00-05:00"}}},
+          {"id":"b","name":"Seven Dwarfs Mine Train","entityType":"ATTRACTION","status":"OPERATING",
+           "queue":{"STANDBY":{"waitTime":85},"PAID_RETURN_TIME":{"price":{"amount":1800,"currency":"USD","formatted":"$18.00"},"state":"FINISHED","returnEnd":null,"returnStart":null}}},
+          {"id":"c","name":"Space Mountain","entityType":"ATTRACTION","status":"OPERATING",
+           "queue":{"STANDBY":{"waitTime":45},"RETURN_TIME":{"state":"AVAILABLE","returnStart":"2026-12-30T11:30:00-05:00","returnEnd":"2026-12-30T12:30:00-05:00"}}}
+        ]}
+        """#
+        let rides = try ThemeParksWikiClient.shared.attractions(fromLiveResponse: Data(json.utf8))
+        let byName = Dictionary(uniqueKeysWithValues: rides.map { ($0.name, $0) })
+
+        let tron = try #require(byName["TRON Lightcycle / Run"]?.returnTime)
+        #expect(tron.isSinglePass && tron.state == .available && tron.priceFormatted == "$25.00")
+        #expect(tron.returnStart == ISO8601DateFormatter().date(from: "2026-12-30T15:35:00-05:00"))
+
+        let dwarfs = try #require(byName["Seven Dwarfs Mine Train"]?.returnTime)
+        #expect(dwarfs.isSinglePass && dwarfs.state == .finished && dwarfs.returnStart == nil)
+
+        let space = try #require(byName["Space Mountain"]?.returnTime)
+        #expect(!space.isSinglePass && space.state == .available && space.priceFormatted == nil)
+        #expect(byName["Space Mountain"]?.wait_time == 45)
+    }
+
+    @Test func lightningLaneTextNamesSinglePassAndItsPrice() {
+        let time = DateFormatter()
+        time.locale = Locale(identifier: "en_US_POSIX")
+        time.timeZone = TimeZone(identifier: "America/New_York")
+        time.dateFormat = "h:mm a"
+        let start = ISO8601DateFormatter().date(from: "2026-12-30T15:35:00-05:00")
+
+        let paid = ReturnTimeState(state: .available, returnStart: start, returnEnd: nil, isSinglePass: true, priceFormatted: "$25.00")
+        #expect(paid.chipLabel(compact: false, time: time) == "Single Pass $25 · return 3:35 pm")
+        #expect(paid.chipLabel(compact: true, time: time) == "Single Pass $25 · 3:35 pm")
+        let paidAlert = paid.alertText(rideName: "TRON Lightcycle / Run", time: time)
+        #expect(paidAlert.title == "Lightning Lane Single Pass")
+        #expect(paidAlert.body == "TRON Lightcycle / Run is available for $25 · return at 3:35 PM.")
+
+        let soldOut = ReturnTimeState(state: .finished, returnStart: nil, returnEnd: nil, isSinglePass: true, priceFormatted: "$18.00")
+        #expect(soldOut.chipLabel(compact: false, time: time) == "Single Pass sold out")
+        // A price that isn't whole dollars is shown as posted; no price, no gap.
+        let odd = ReturnTimeState(state: .available, returnStart: nil, returnEnd: nil, isSinglePass: true, priceFormatted: "$22.50")
+        #expect(odd.chipLabel(compact: true, time: time) == "Single Pass $22.50 · available")
+        let unpriced = ReturnTimeState(state: .available, returnStart: start, returnEnd: nil, isSinglePass: true)
+        #expect(unpriced.chipLabel(compact: true, time: time) == "Single Pass · 3:35 pm")
+        #expect(unpriced.alertText(rideName: "TRON", time: time).body == "TRON is available · return at 3:35 PM.")
+
+        // Multi Pass rides read exactly as they did before.
+        let multi = ReturnTimeState(state: .available, returnStart: start, returnEnd: nil)
+        #expect(multi.chipLabel(compact: false, time: time) == "LL available · return 3:35 pm")
+        #expect(multi.chipLabel(compact: true, time: time) == "LL · return 3:35 pm")
+        #expect(multi.alertText(rideName: "Space Mountain", time: time).title == "Lightning Lane")
+        #expect(multi.alertText(rideName: "Space Mountain", time: time).body == "Space Mountain is available · return at 3:35 PM.")
+        let open = ReturnTimeState(state: .available, returnStart: nil, returnEnd: nil)
+        #expect(open.chipLabel(compact: false, time: time) == "LL available")
+        #expect(open.alertText(rideName: "Space Mountain", time: time).body == "Space Mountain is available now.")
+        #expect(ReturnTimeState(state: .finished, returnStart: nil, returnEnd: nil).chipLabel(compact: true, time: time) == "LL sold out")
+    }
+
+    @Test func tipsSkipRidesClosedForRefurbishment() {
+        let tips = [
+            "Pirates of the Caribbean and Haunted Mansion drop hardest right at open and during fireworks.",
+            "Carousel of Progress is fully air-conditioned and a quiet 21-minute break midday.",
+            "PeopleMover is the easiest reset in the park — 10 min, AC-cooled, almost never a wait.",
+        ]
+        #expect(ParkTipFilter.tips(tips, skippingRides: []) == tips)
+        #expect(ParkTipFilter.tips(tips, skippingRides: ["Space Mountain"]) == tips)
+        // The feed's full names, as the park page passes them in.
+        let closed = ["Pirates of the Caribbean", "Walt Disney's Carousel of Progress"]
+        #expect(ParkTipFilter.tips(tips, skippingRides: closed) == [tips[2]])
+    }
 }

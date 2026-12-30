@@ -758,12 +758,19 @@ private struct AttractionDetailSheet: View {
         let hasHours = attraction.operatingStart != nil || attraction.operatingEnd != nil
         let hasReturnTime = attraction.returnTime != nil
         if hasHours || hasReturnTime {
-            HStack(spacing: 8) {
-                if hasHours { operatingHoursChip }
-                if hasReturnTime { returnTimeChip }
-                Spacer(minLength: 0)
+            // Stacked when the two pills don't fit on one line.
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) { livePills }
+                VStack(alignment: .leading, spacing: 6) { livePills }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
+    }
+
+    @ViewBuilder
+    private var livePills: some View {
+        if attraction.operatingStart != nil || attraction.operatingEnd != nil { operatingHoursChip }
+        if attraction.returnTime != nil { returnTimeChip }
     }
 
     @ViewBuilder
@@ -791,18 +798,7 @@ private struct AttractionDetailSheet: View {
     @ViewBuilder
     private var returnTimeChip: some View {
         if let rt = attraction.returnTime {
-            let label: String = {
-                switch rt.state {
-                case .available:
-                    if let start = rt.returnStart {
-                        let f = UserPreferences.timeFormatter()
-                        return "LL · return \(f.string(from: start).lowercased())"
-                    }
-                    return "LL available"
-                case .temporarilyFull: return "LL paused"
-                case .finished: return "LL sold out"
-                }
-            }()
+            let label = rt.chipLabel(compact: true, time: UserPreferences.timeFormatter())
             let tone: Color = rt.state == .available ? DB.green : DB.muted
             livePill(
                 icon: rt.state == .available ? "bolt.fill" : "bolt.slash",

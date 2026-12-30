@@ -70,7 +70,15 @@ final class ThemeParksWikiClient {
             throw ClientError.unknownPark(parkId)
         }
         let decoded: TPWLiveResponse = try await get(path: "entity/\(uuid)/live")
+        return attractions(from: decoded)
+    }
 
+    /// Decode a saved `/live` response body. Tests feed this a fixture.
+    func attractions(fromLiveResponse data: Data) throws -> [Attraction] {
+        attractions(from: try isoDecoder.decode(TPWLiveResponse.self, from: data))
+    }
+
+    private func attractions(from decoded: TPWLiveResponse) -> [Attraction] {
         var attractions: [Attraction] = []
         attractions.reserveCapacity(decoded.liveData.count)
         let nowISO = ISO8601DateFormatter().string(from: Date())
@@ -113,14 +121,29 @@ final class ThemeParksWikiClient {
                 .map { ForecastPoint(time: $0.time, waitMinutes: $0.waitTime, percentage: $0.percentage) }
                 .sorted { $0.time < $1.time }
 
+            // Multi Pass rides report RETURN_TIME; the rides sold one at a
+            // time (Single Pass) report PAID_RETURN_TIME with a price. No
+            // ride carries both, but the unpaid one wins if that changes.
             let returnTime: ReturnTimeState? = {
-                guard let rt = entity.queue?.RETURN_TIME, let state = rt.state else { return nil }
-                guard let parsed = ReturnTimeState.State(rawValue: state.uppercased()) else { return nil }
-                return ReturnTimeState(
-                    state: parsed,
-                    returnStart: rt.returnStart,
-                    returnEnd: rt.returnEnd
-                )
+                if let rt = entity.queue?.RETURN_TIME,
+                   let parsed = ReturnTimeState.State(rawValue: (rt.state ?? "").uppercased()) {
+                    return ReturnTimeState(
+                        state: parsed,
+                        returnStart: rt.returnStart,
+                        returnEnd: rt.returnEnd
+                    )
+                }
+                if let paid = entity.queue?.PAID_RETURN_TIME,
+                   let parsed = ReturnTimeState.State(rawValue: (paid.state ?? "").uppercased()) {
+                    return ReturnTimeState(
+                        state: parsed,
+                        returnStart: paid.returnStart,
+                        returnEnd: paid.returnEnd,
+                        isSinglePass: true,
+                        priceFormatted: paid.price?.formatted
+                    )
+                }
+                return nil
             }()
 
             attractions.append(Attraction(
@@ -254,6 +277,7 @@ private struct TPWLiveEntity: Decodable {
 private struct TPWQueue: Decodable {
     let STANDBY: TPWStandby?
     let RETURN_TIME: TPWReturnTime?
+    let PAID_RETURN_TIME: TPWPaidReturnTime?
 }
 
 private struct TPWStandby: Decodable {
@@ -264,6 +288,13 @@ private struct TPWReturnTime: Decodable {
     let state: String?
     let returnStart: Date?
     let returnEnd: Date?
+}
+
+private struct TPWPaidReturnTime: Decodable {
+    let state: String?
+    let returnStart: Date?
+    let returnEnd: Date?
+    let price: TPWPrice?
 }
 
 private struct TPWOperatingHours: Decodable {

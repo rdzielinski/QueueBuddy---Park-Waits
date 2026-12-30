@@ -328,7 +328,11 @@ struct SettingsView: View {
 
             VStack(alignment: .leading, spacing: 8) {
                 MonoLabel(text: "DATA SOURCES", color: DB.muted, tracking: 2, size: 11)
-                Text("Wait times: themeparks.wiki, queue-times.com. Weather: Open-Meteo. AI: Anthropic Claude (your own API key).")
+                Text("Wait times, park hours and Lightning Lane:")
+                    .font(.system(size: 13))
+                    .foregroundStyle(DB.muted)
+                DataSourceCredits(alignment: .leading)
+                Text("Weather: Open-Meteo. AI: Anthropic Claude (your own API key).")
                     .font(.system(size: 13))
                     .foregroundStyle(DB.muted)
                     .lineSpacing(3)

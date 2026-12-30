@@ -100,17 +100,9 @@ extension WaitTimeViewModel {
         let key = "ll-\(attraction.id)"
         let isFirstSample = !NotificationDedupStore.hasStateRecorded(forKey: key)
         let edge = NotificationDedupStore.shouldFire(key: key, isActive: available)
-        guard !isFirstSample, edge else { return }
-        let when: String = {
-            guard let start = attraction.returnTime?.returnStart else { return "is available now" }
-            let f = UserPreferences.timeFormatter()
-            return "is available · return at \(f.string(from: start))"
-        }()
-        await postNotification(
-            title: "Lightning Lane",
-            body: "\(attraction.name) \(when).",
-            identifier: key
-        )
+        guard !isFirstSample, edge, let returnTime = attraction.returnTime else { return }
+        let text = returnTime.alertText(rideName: attraction.name, time: UserPreferences.timeFormatter())
+        await postNotification(title: text.title, body: text.body, identifier: key)
     }
 
     func postNotification(title: String, body: String, identifier: String) async {

@@ -77,6 +77,64 @@ public struct ReturnTimeState: Hashable, Codable {
     public let state: State
     public let returnStart: Date?
     public let returnEnd: Date?
+    /// True for a ride sold on its own (Lightning Lane Single Pass: TRON,
+    /// Seven Dwarfs, Cosmic Rewind, Rise of the Resistance, Flight of
+    /// Passage). False for the rides covered by Multi Pass.
+    public let isSinglePass: Bool
+    /// The posted price, e.g. "$25.00". Single Pass only.
+    public let priceFormatted: String?
+
+    public init(
+        state: State,
+        returnStart: Date?,
+        returnEnd: Date?,
+        isSinglePass: Bool = false,
+        priceFormatted: String? = nil
+    ) {
+        self.state = state
+        self.returnStart = returnStart
+        self.returnEnd = returnEnd
+        self.isSinglePass = isSinglePass
+        self.priceFormatted = priceFormatted
+    }
+
+    /// "$25" for "$25.00"; any other amount stays as posted.
+    public var shortPrice: String? {
+        guard let price = priceFormatted, !price.isEmpty else { return nil }
+        return price.hasSuffix(".00") ? String(price.dropLast(3)) : price
+    }
+
+    /// Chip text for the ride page, or the shorter form for the map card.
+    public func chipLabel(compact: Bool, time: DateFormatter) -> String {
+        let start = returnStart.map { time.string(from: $0).lowercased() }
+        if isSinglePass {
+            let name = [("Single Pass" as String?), shortPrice].compactMap { $0 }.joined(separator: " ")
+            switch state {
+            case .available:
+                guard let start else { return "\(name) · available" }
+                return compact ? "\(name) · \(start)" : "\(name) · return \(start)"
+            case .temporarilyFull: return "Single Pass paused"
+            case .finished:        return "Single Pass sold out"
+            }
+        }
+        switch state {
+        case .available:
+            guard let start else { return "LL available" }
+            return compact ? "LL · return \(start)" : "LL available · return \(start)"
+        case .temporarilyFull: return "LL paused"
+        case .finished:        return "LL sold out"
+        }
+    }
+
+    /// Title and body of the "it just became available" alert.
+    public func alertText(rideName: String, time: DateFormatter) -> (title: String, body: String) {
+        let price = isSinglePass ? shortPrice.map { " for \($0)" } ?? "" : ""
+        let when = returnStart.map { " · return at \(time.string(from: $0))" } ?? " now"
+        return (
+            title: isSinglePass ? "Lightning Lane Single Pass" : "Lightning Lane",
+            body: "\(rideName) is available\(price)\(when)."
+        )
+    }
 }
 
 public struct Attraction: Identifiable, Hashable {
