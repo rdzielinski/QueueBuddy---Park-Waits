@@ -49,6 +49,8 @@ struct ParkMapScreen: View {
                 .padding(.top, 8)
 
                 ParkMapView(parkId: park.id, attractions: attractions)
+                    // Dragging pans the map; the edge swipe still goes back.
+                    .blocksSwipeBack()
             }
             .padding(.bottom, 8)
         }
@@ -313,7 +315,6 @@ struct ParkDetailView: View {
                 _ = await (weather, waits)
                 triggerHaptic()
             }
-            .simultaneousGesture(backSwipeGesture)
             // iPad: without a tap gesture registered at this level, taps on
             // the attraction rows inside this ScrollView never reached the
             // rows' NavigationLinks (verified with per-level tap logging on
@@ -777,18 +778,6 @@ struct ParkDetailView: View {
                 .overlay(Capsule().stroke(color.opacity(0.3), lineWidth: 1))
         )
         .accessibilityLabel("Crowd level: \(level.label.lowercased())")
-    }
-
-    private var backSwipeGesture: some Gesture {
-        DragGesture(minimumDistance: 20, coordinateSpace: .local)
-            .onEnded { value in
-                guard !isParksDetailRoot else { return }
-                guard value.startLocation.x < 32 else { return }
-                guard value.translation.width > 90 else { return }
-                guard abs(value.translation.height) < 80 else { return }
-                triggerHaptic()
-                dismiss()
-            }
     }
 
     private func recommendationsBlock(_ recs: [Attraction]) -> some View {

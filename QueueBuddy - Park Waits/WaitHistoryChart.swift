@@ -224,6 +224,9 @@ struct WaitHistoryChart: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(accessibilitySummary)
+        .accessibilityIdentifier("waitHistoryChart")
+        // Dragging across the chart reads a value; it must not go back.
+        .blocksSwipeBack()
     }
 
     /// Tick positions on park-time boundaries: every 6 hours for 24H,

@@ -192,6 +192,9 @@ struct SwipeToDeleteRow<Content: View>: View {
                 .offset(x: totalOffset)
         }
         .contentShape(Rectangle())
+        // While the delete button is showing, a drag to the right closes
+        // the row instead of going back a screen.
+        .blocksSwipeBack(offset < 0)
         .gesture(
             DragGesture(minimumDistance: 12, coordinateSpace: .local)
                 .updating($drag) { value, state, _ in
