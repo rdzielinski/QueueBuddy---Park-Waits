@@ -97,6 +97,10 @@ struct ThemeParkTimesApp: App {
                     // The BG handler reschedules itself, but the *first*
                     // request only ever gets submitted from here — without
                     // it iOS never fires the periodic refresh at all.
+                    // The ride log is opened first so waits saved by the
+                    // old ride timer are carried over before any screen
+                    // asks for a personal best.
+                    _ = RideLogStore.shared
                     await viewModel.loadInitialData()
                     WaitTimeViewModel.scheduleNextAppRefresh()
                     viewModel.startForegroundAutoRefresh()

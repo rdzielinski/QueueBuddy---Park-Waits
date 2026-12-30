@@ -135,7 +135,8 @@ struct RideLogCard: View {
 
     private func bestMeta(_ best: PersonalBest) -> String {
         let rides = best.rideCount == 1 ? "1 RIDE" : "\(best.rideCount) RIDES"
-        return "SET \(RideLogEntry.dayLabel(for: best.date)) · \(rides)"
+        let day = best.carriedOver ? RideLogEntry.carriedOverLabel : RideLogEntry.dayLabel(for: best.date)
+        return "SET \(day) · \(rides)"
     }
 
     private var rodeItButton: some View {
@@ -549,11 +550,16 @@ struct RideLogView: View {
                     .lineLimit(1)
                 HStack(spacing: 6) {
                     if case .beats = row.standing { PersonalBestBadge() }
-                    Text("BEST \(best.waitMinutes) MIN · \(rides)")
-                        .font(DB.mono(10))
-                        .tracking(1.2)
-                        .foregroundStyle(DB.muted)
-                        .lineLimit(1)
+                    // The ride count is dropped when the row is too
+                    // narrow for it (the Duo's cover screen).
+                    ViewThatFits(in: .horizontal) {
+                        Text("BEST \(best.waitMinutes) MIN · \(rides)")
+                        Text("BEST \(best.waitMinutes) MIN")
+                    }
+                    .font(DB.mono(10))
+                    .tracking(1.2)
+                    .foregroundStyle(DB.muted)
+                    .lineLimit(1)
                 }
             }
             Spacer(minLength: 8)
@@ -615,14 +621,20 @@ struct RideLogView: View {
         let isBest = log.best(for: entry.attractionId).map {
             $0.waitMinutes == entry.waitMinutes && $0.date == entry.date
         } ?? false
-        let time = UserPreferences.timeFormatter().string(from: entry.date).uppercased()
+        let when: String
+        if entry.carriedOver == true {
+            when = "SAVED \(RideLogEntry.carriedOverLabel)"
+        } else {
+            let time = UserPreferences.timeFormatter().string(from: entry.date).uppercased()
+            when = "\(RideLogEntry.dayLabel(for: entry.date)) · \(time)"
+        }
         return HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 3) {
                 Text(entry.attractionName)
                     .font(DB.heading(14, weight: .medium))
                     .foregroundStyle(DB.text)
                     .lineLimit(1)
-                Text("\(RideLogEntry.dayLabel(for: entry.date)) · \(time)")
+                Text(when)
                     .font(DB.mono(10))
                     .tracking(1.2)
                     .foregroundStyle(DB.muted)
@@ -642,7 +654,7 @@ struct RideLogView: View {
         .padding(.horizontal, 14)
         .padding(.vertical, 11)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(entry.attractionName), \(entry.waitMinutes) minutes, \(RideLogEntry.dayLabel(for: entry.date).lowercased())\(isBest ? ", your best" : "")")
+        .accessibilityLabel("\(entry.attractionName), \(entry.waitMinutes) minutes, \(when.lowercased())\(isBest ? ", your best" : "")")
     }
 
     private var emptyState: some View {

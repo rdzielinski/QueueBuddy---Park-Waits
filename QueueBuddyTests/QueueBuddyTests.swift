@@ -321,6 +321,44 @@ struct QueueBuddyTests {
         #expect(RideLogStore(defaults: defaults).entries.isEmpty)
     }
 
+    @Test @MainActor func oldTimedWaitsCarryOverOnce() throws {
+        let suite = "qb.tests.rideLog.oldTimes"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defaults.removePersistentDomain(forName: suite)
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        // What the old ride timer left behind: seconds per ride, no dates.
+        // 2.3 s is a mis-tap and 25,701 s is a timer left running.
+        let old: [Int: [TimeInterval]] = [
+            8721: [1800.00005, 2334.95],
+            5992: [370.9, 2.3],
+            138: [25701.4],
+        ]
+        defaults.set(try JSONEncoder().encode(old), forKey: RideLogStore.oldTimesKey)
+        let names = [8721: "VelociCoaster", 5992: "Forbidden Journey"]
+
+        let store = RideLogStore(defaults: defaults, rideName: { names[$0] })
+        #expect(store.entries.map(\.waitMinutes).sorted() == [6, 30, 39])
+        #expect(store.entries.allSatisfy { $0.carriedOver == true })
+        #expect(store.best(for: 8721)?.waitMinutes == 30)
+        #expect(store.best(for: 8721)?.rideCount == 2)
+        #expect(store.best(for: 8721)?.carriedOver == true)
+        #expect(store.best(for: 8721)?.attractionName == "VelociCoaster")
+        #expect(store.best(for: 138) == nil)
+
+        // A ride logged now that beats an old time takes over as the best.
+        store.log(attractionId: 8721, attractionName: "VelociCoaster", waitMinutes: 20)
+        #expect(store.best(for: 8721)?.waitMinutes == 20)
+        #expect(store.best(for: 8721)?.carriedOver == false)
+
+        // Deleting a carried-over wait sticks: the old data is not read twice.
+        let six = try #require(store.entries.first { $0.waitMinutes == 6 })
+        store.remove(id: six.id)
+        let reloaded = RideLogStore(defaults: defaults, rideName: { names[$0] })
+        #expect(reloaded.entries.map(\.waitMinutes).sorted() == [20, 30, 39])
+        #expect(defaults.data(forKey: RideLogStore.oldTimesKey) != nil)
+    }
+
     @Test func alertsThatFollowTheBestMoveWithIt() {
         let prefs = [
             NotificationPreference(id: 138, attractionName: "Space Mountain", thresholdMinutes: 29, followsPersonalBest: true),

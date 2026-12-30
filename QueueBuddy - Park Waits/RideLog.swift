@@ -9,13 +9,19 @@ struct RideLogEntry: Codable, Hashable, Identifiable {
     let attractionName: String
     var waitMinutes: Int
     let date: Date
+    /// True for a wait carried over from the app's old ride timer. Those
+    /// were saved without a date, so `date` only keeps them in order and
+    /// is never shown. Nil for rides logged with "Rode it".
+    var carriedOver: Bool?
 
-    init(id: UUID = UUID(), attractionId: Int, attractionName: String, waitMinutes: Int, date: Date = Date()) {
+    init(id: UUID = UUID(), attractionId: Int, attractionName: String, waitMinutes: Int,
+         date: Date = Date(), carriedOver: Bool? = nil) {
         self.id = id
         self.attractionId = attractionId
         self.attractionName = attractionName
         self.waitMinutes = waitMinutes
         self.date = date
+        self.carriedOver = carriedOver
     }
 }
 
@@ -28,6 +34,8 @@ struct PersonalBest: Hashable {
     let date: Date
     let rideCount: Int
     let lastRide: Date
+    /// The best came from the old ride timer, so `date` is not a real day.
+    let carriedOver: Bool
 }
 
 /// How a ride's current wait compares with the user's best for it.
@@ -55,6 +63,10 @@ final class RideLogStore: ObservableObject {
     static let shared = RideLogStore()
 
     static let storageKey = "qb.rideLog.v1"
+    /// Where the app's old ride timer kept its results: seconds waited,
+    /// per attraction id, with no dates. Read once, never written.
+    static let oldTimesKey = "personalWaitTimes"
+    static let oldTimesCarriedOverKey = "qb.rideLog.carriedOverOldTimes.v1"
 
     @Published private(set) var entries: [RideLogEntry] = [] {
         didSet { bests = Self.personalBests(from: entries) }
@@ -64,13 +76,28 @@ final class RideLogStore: ObservableObject {
 
     private let defaults: UserDefaults
 
-    init(defaults: UserDefaults = .standard) {
+    init(defaults: UserDefaults = .standard,
+         rideName: (Int) -> String? = { StaticData.catalogName(forAttractionId: $0) }) {
         self.defaults = defaults
         if let data = defaults.data(forKey: Self.storageKey),
            let decoded = try? JSONDecoder().decode([RideLogEntry].self, from: data) {
             entries = decoded
             bests = Self.personalBests(from: decoded)
         }
+        carryOverOldTimes(rideName: rideName)
+    }
+
+    /// Brings the waits saved by the old ride timer into the log, once.
+    /// The old data stays where it is.
+    private func carryOverOldTimes(rideName: (Int) -> String?) {
+        guard !defaults.bool(forKey: Self.oldTimesCarriedOverKey) else { return }
+        defaults.set(true, forKey: Self.oldTimesCarriedOverKey)
+        guard let data = defaults.data(forKey: Self.oldTimesKey) else { return }
+        let old = Self.entries(fromOldTimes: data, rideName: rideName)
+        guard !old.isEmpty else { return }
+        entries = old + entries
+        bests = Self.personalBests(from: entries)
+        save()
     }
 
     // MARK: - Reading
@@ -134,6 +161,32 @@ final class RideLogStore: ObservableObject {
 
     // MARK: - Pure logic
 
+    /// Shortest and longest old timer result worth keeping. Anything
+    /// under a minute was a mis-tap; anything over five hours was a timer
+    /// left running.
+    nonisolated static let oldTimeRange: ClosedRange<TimeInterval> = 60...(5 * 3600)
+
+    /// Turns the old timer's saved results into log entries, in a stable
+    /// order (by ride, then as saved).
+    nonisolated static func entries(fromOldTimes data: Data, rideName: (Int) -> String?) -> [RideLogEntry] {
+        guard let old = try? JSONDecoder().decode([Int: [TimeInterval]].self, from: data) else { return [] }
+        var out: [RideLogEntry] = []
+        for id in old.keys.sorted() {
+            for seconds in old[id] ?? [] where oldTimeRange.contains(seconds) {
+                out.append(RideLogEntry(
+                    attractionId: id,
+                    attractionName: rideName(id) ?? "Ride \(id)",
+                    waitMinutes: Int((seconds / 60).rounded()),
+                    // No real date exists. Counting up from the reference
+                    // date keeps them in order and before every real ride.
+                    date: Date(timeIntervalSinceReferenceDate: TimeInterval(out.count)),
+                    carriedOver: true
+                ))
+            }
+        }
+        return out
+    }
+
     /// Lowest logged wait per ride. A later ride that only ties the best
     /// keeps the original date.
     nonisolated static func personalBests(from entries: [RideLogEntry]) -> [Int: PersonalBest] {
@@ -147,7 +200,8 @@ final class RideLogStore: ObservableObject {
                     waitMinutes: improved ? entry.waitMinutes : current.waitMinutes,
                     date: improved ? entry.date : current.date,
                     rideCount: current.rideCount + 1,
-                    lastRide: entry.date
+                    lastRide: entry.date,
+                    carriedOver: improved ? entry.carriedOver == true : current.carriedOver
                 )
             } else {
                 out[entry.attractionId] = PersonalBest(
@@ -156,7 +210,8 @@ final class RideLogStore: ObservableObject {
                     waitMinutes: entry.waitMinutes,
                     date: entry.date,
                     rideCount: 1,
-                    lastRide: entry.date
+                    lastRide: entry.date,
+                    carriedOver: entry.carriedOver == true
                 )
             }
         }
@@ -201,6 +256,9 @@ struct PersonalBestBadge: View {
 }
 
 extension RideLogEntry {
+    /// What to print where a day would go for waits that have none.
+    static let carriedOverLabel = "EARLIER"
+
     /// "TODAY", "YESTERDAY" or "DEC 28".
     static func dayLabel(for date: Date, now: Date = Date(), calendar: Calendar = .current) -> String {
         if calendar.isDate(date, inSameDayAs: now) { return "TODAY" }
