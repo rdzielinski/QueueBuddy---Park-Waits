@@ -41,9 +41,15 @@ extension WaitTimeViewModel {
         ) else { return }
         // The worker sends this one; posting it here too would double up.
         guard !AlertPushBackend.handlesRemotely(attractionId: preference.id) else { return }
+        let body: String
+        if preference.followsPersonalBest == true {
+            body = "\(attraction.name) is at \(wait) min, under your personal best of \(preference.thresholdMinutes + 1)."
+        } else {
+            body = "\(attraction.name) is now at \(wait) min wait or less!"
+        }
         await postNotification(
             title: "QueueBuddy Alert",
-            body: "\(attraction.name) is now at \(wait) min wait or less!",
+            body: body,
             identifier: "wait-\(attraction.id)"
         )
     }

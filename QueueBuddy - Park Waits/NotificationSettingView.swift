@@ -6,6 +6,17 @@ struct NotificationSettingView: View {
 
     let attraction: Attraction
     @State private var thresholdMinutes: Double = Double(UserPreferences.defaultThresholdMinutes)
+    @ObservedObject private var rideLog = RideLogStore.shared
+    /// True while the alert is set to follow the personal best. Picking
+    /// any other number turns it back into a fixed alert.
+    @State private var followsBest = false
+
+    /// The user's best for this ride and the threshold that beats it.
+    private var personalBest: (best: Int, threshold: Int)? {
+        guard let best = rideLog.best(for: attraction.id)?.waitMinutes,
+              let threshold = RideLogStore.alertThreshold(forBest: best) else { return nil }
+        return (best, threshold)
+    }
 
     var body: some View {
         NavigationStack {
@@ -37,6 +48,9 @@ struct NotificationSettingView: View {
                             .tint(DB.amber)
                         #endif
                         presetRow
+                        if let personalBest {
+                            personalBestRow(personalBest)
+                        }
                         HStack {
                             MonoLabel(text: "1 MIN", color: DB.dim, tracking: 1.5, size: 10)
                             Spacer()
@@ -54,7 +68,11 @@ struct NotificationSettingView: View {
                     )
 
                     Button {
-                        viewModel.addNotification(for: attraction, threshold: Int(thresholdMinutes))
+                        if followsBest, personalBest != nil {
+                            viewModel.addPersonalBestAlert(for: attraction)
+                        } else {
+                            viewModel.addNotification(for: attraction, threshold: Int(thresholdMinutes))
+                        }
                         dismiss()
                     } label: {
                         Text("Save Notification")
@@ -83,7 +101,47 @@ struct NotificationSettingView: View {
             .onAppear {
                 if let pref = viewModel.notificationPreferences.first(where: { $0.id == attraction.id }) {
                     thresholdMinutes = Double(pref.thresholdMinutes)
+                    followsBest = pref.followsPersonalBest == true && personalBest != nil
                 }
+            }
+            .onChange(of: thresholdMinutes) { _, newValue in
+                // Moving the slider or tapping a preset detaches the alert
+                // from the personal best.
+                if followsBest, Int(newValue) != personalBest?.threshold { followsBest = false }
+            }
+        }
+    }
+
+    private func personalBestRow(_ personalBest: (best: Int, threshold: Int)) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Button {
+                followsBest = true
+                thresholdMinutes = Double(personalBest.threshold)
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "medal.fill")
+                        .font(.system(size: 11, weight: .semibold))
+                    Text("BEAT MY BEST · \(personalBest.best) MIN")
+                        .font(DB.mono(11, weight: .semibold))
+                        .tracking(1.2)
+                }
+                .foregroundStyle(followsBest ? Color(hex: 0x0A0B0D) : DB.text)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .background(
+                    Capsule()
+                        .fill(followsBest ? DB.amber : Color.white.opacity(0.06))
+                        .overlay(Capsule().stroke(DB.amber.opacity(0.25), lineWidth: 1))
+                )
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("alert.beatMyBest")
+            .accessibilityLabel("Alert me when the wait drops below my personal best of \(personalBest.best) minutes")
+            if followsBest {
+                Text("Follows your personal best. It moves when you log a faster ride.")
+                    .font(.system(size: 12))
+                    .foregroundStyle(DB.muted)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
     }

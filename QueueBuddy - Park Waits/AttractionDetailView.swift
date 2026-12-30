@@ -87,6 +87,9 @@ struct AttractionDetailView: View {
                     planActionRow
                         .padding(.horizontal, 16)
 
+                    RideLogCard(attraction: attraction, accent: accent)
+                        .padding(.horizontal, 16)
+
                     aboutBlock
                         .padding(.horizontal, 16)
 

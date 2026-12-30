@@ -268,6 +268,10 @@ struct NotificationPreference: Identifiable, Codable, Hashable {
     let id: Int
     let attractionName: String
     let thresholdMinutes: Int
+    /// True when the threshold tracks the user's personal best for the
+    /// ride ("alert me when it beats my best") instead of a fixed number.
+    /// Optional so alerts saved before this existed still decode.
+    var followsPersonalBest: Bool? = nil
 }
 
 struct Event: Identifiable, Hashable {

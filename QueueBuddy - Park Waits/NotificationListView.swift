@@ -79,7 +79,7 @@ struct NotificationListView: View {
 
     private func row(for preference: NotificationPreference) -> some View {
         HStack(spacing: 12) {
-            Image(systemName: "bell.fill")
+            Image(systemName: preference.followsPersonalBest == true ? "medal.fill" : "bell.fill")
                 .font(.system(size: 14))
                 .foregroundStyle(DB.amber)
                 .frame(width: 32, height: 32)
@@ -92,7 +92,9 @@ struct NotificationListView: View {
                     .font(DB.heading(15, weight: .medium))
                     .foregroundStyle(DB.text)
                     .lineLimit(1)
-                Text("NOTIFY WHEN ≤ \(preference.thresholdMinutes) MIN")
+                Text(preference.followsPersonalBest == true
+                     ? "NOTIFY WHEN IT BEATS YOUR BEST · \(preference.thresholdMinutes + 1) MIN"
+                     : "NOTIFY WHEN ≤ \(preference.thresholdMinutes) MIN")
                     .font(DB.mono(10))
                     .tracking(1.5)
                     .foregroundStyle(DB.muted)
@@ -136,7 +138,7 @@ struct NotificationListView: View {
 /// Built by hand (rather than `swipeActions`, which only works inside a
 /// `List`) so the Alerts screen keeps its custom carded layout while still
 /// supporting swipe-to-delete down to the iOS 18 deployment target.
-private struct SwipeToDeleteRow<Content: View>: View {
+struct SwipeToDeleteRow<Content: View>: View {
     let onDelete: () -> Void
     @ViewBuilder var content: () -> Content
 

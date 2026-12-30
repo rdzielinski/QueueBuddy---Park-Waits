@@ -7,6 +7,7 @@ struct AttractionRowCardView: View {
     var routeColor: Color? = nil
     var showMetaLine: Bool = true
     @EnvironmentObject var viewModel: WaitTimeViewModel
+    @ObservedObject private var rideLog = RideLogStore.shared
 
     private var isClosed: Bool {
         attraction.is_open == false ||
@@ -35,6 +36,12 @@ struct AttractionRowCardView: View {
     /// any single-rider entry not yet in StaticData.
     private var isSingleRider: Bool {
         attraction.name.localizedCaseInsensitiveContains("single rider")
+    }
+
+    /// Minutes under the user's personal best, when the current wait beats it.
+    private var underPersonalBest: Int? {
+        guard !isClosed, case .beats(let minutes) = rideLog.standing(for: attraction) else { return nil }
+        return minutes
     }
 
     private var trendDelta: Int? {
@@ -92,11 +99,21 @@ struct AttractionRowCardView: View {
                         .lineLimit(1)
                         .truncationMode(.tail)
                 }
-                if showMetaLine && !metaLine.isEmpty {
-                    Text(metaLine)
-                        .font(DB.mono(10))
-                        .tracking(1.5)
-                        .foregroundStyle(DB.muted)
+                // The personal-best flag sits on this second line so the
+                // ride name keeps its room on narrow screens.
+                if underPersonalBest != nil || (showMetaLine && !metaLine.isEmpty) {
+                    HStack(spacing: 6) {
+                        if underPersonalBest != nil {
+                            PersonalBestBadge()
+                        }
+                        if showMetaLine && !metaLine.isEmpty {
+                            Text(metaLine)
+                                .font(DB.mono(10))
+                                .tracking(1.5)
+                                .foregroundStyle(DB.muted)
+                                .lineLimit(1)
+                        }
+                    }
                 }
             }
 
@@ -139,6 +156,9 @@ struct AttractionRowCardView: View {
             parts.append("Closed")
         } else if let wait = attraction.wait_time {
             parts.append(wait == 0 ? "Walk-on" : "\(wait) minute wait")
+        }
+        if let under = underPersonalBest {
+            parts.append("\(under) minutes under your personal best")
         }
         if let type = attraction.type { parts.append(type) }
         if let trend = trendArrow {

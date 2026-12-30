@@ -7,6 +7,7 @@
 
 import Foundation
 import Testing
+import UIKit
 @testable import QueueBuddy___Park_Waits
 
 struct QueueBuddyTests {
@@ -242,5 +243,104 @@ struct QueueBuddyTests {
         let detail = StaticData.getAttractionDetails()[138]
         #expect(detail?.tpwUuid == "b2260923-9315-40fd-9c6b-44dd811dbe64")
         #expect(detail.flatMap { StaticData.parkUUIDByInternalId[$0.parkId] } == "75ea578a-adc8-4116-a54d-dccb60765ef9")
+    }
+
+    // MARK: - Icons
+
+    @Test func everyListedRideIconIsInTheBundle() {
+        let missing = AttractionGlyph.pngAttractionIds.sorted().filter { UIImage(named: "Attraction_\($0)") == nil }
+        #expect(missing.isEmpty, "no image for ride ids \(missing)")
+        for parkId in [5, 6, 7, 8, 64, 65, 334] {
+            let name = ParkGlyph.assetName(for: parkId)
+            #expect(name != nil && UIImage(named: name ?? "") != nil, "no park icon for park \(parkId)")
+        }
+    }
+
+    // MARK: - Personal bests
+
+    @Test func personalBestIsTheLowestLoggedWait() {
+        let day: TimeInterval = 86_400
+        let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+        let entries = [
+            RideLogEntry(attractionId: 138, attractionName: "Space Mountain", waitMinutes: 40, date: t0),
+            RideLogEntry(attractionId: 138, attractionName: "Space Mountain", waitMinutes: 20, date: t0.addingTimeInterval(day)),
+            RideLogEntry(attractionId: 138, attractionName: "Space Mountain", waitMinutes: 20, date: t0.addingTimeInterval(2 * day)),
+            RideLogEntry(attractionId: 138, attractionName: "Space Mountain", waitMinutes: 55, date: t0.addingTimeInterval(3 * day)),
+            RideLogEntry(attractionId: 129, attractionName: "Seven Dwarfs Mine Train", waitMinutes: 70, date: t0),
+        ]
+        // Order in the log must not matter.
+        let bests = RideLogStore.personalBests(from: entries.reversed())
+        #expect(bests[138]?.waitMinutes == 20)
+        // A later tie keeps the day the best was first set.
+        #expect(bests[138]?.date == t0.addingTimeInterval(day))
+        #expect(bests[138]?.rideCount == 4)
+        #expect(bests[138]?.lastRide == t0.addingTimeInterval(3 * day))
+        #expect(bests[129]?.waitMinutes == 70 && bests[129]?.rideCount == 1)
+        #expect(bests[999] == nil)
+    }
+
+    @Test func aWaitOnlyBeatsTheBestWhenItIsLower() {
+        #expect(RideLogStore.standing(currentWait: 15, isOpen: true, best: 20) == .beats(by: 5))
+        #expect(RideLogStore.standing(currentWait: 20, isOpen: true, best: 20) == .matches)
+        #expect(RideLogStore.standing(currentWait: 25, isOpen: true, best: 20) == nil)
+        // Closed, no posted wait, or nothing logged yet: nothing to say.
+        #expect(RideLogStore.standing(currentWait: 5, isOpen: false, best: 20) == nil)
+        #expect(RideLogStore.standing(currentWait: nil, isOpen: true, best: 20) == nil)
+        #expect(RideLogStore.standing(currentWait: 5, isOpen: true, best: nil) == nil)
+        // Alerts fire at "threshold or less", so beating 20 means 19 or less.
+        #expect(RideLogStore.alertThreshold(forBest: 20) == 19)
+        #expect(RideLogStore.alertThreshold(forBest: 0) == nil)
+    }
+
+    @MainActor @Test func rideLogSavesAndReportsNewBests() throws {
+        let suite = "qb.tests.rideLog.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let store = RideLogStore(defaults: defaults)
+        let first = store.log(attractionId: 138, attractionName: "Space Mountain", waitMinutes: 30)
+        #expect(first.isFirstRide && !first.isNewBest)
+        let slower = store.log(attractionId: 138, attractionName: "Space Mountain", waitMinutes: 45)
+        #expect(!slower.isFirstRide && !slower.isNewBest && slower.previousBest == 30)
+        let faster = store.log(attractionId: 138, attractionName: "Space Mountain", waitMinutes: 10)
+        #expect(faster.isNewBest && faster.previousBest == 30)
+        #expect(store.best(for: 138)?.waitMinutes == 10)
+
+        // A second store on the same defaults reads the same log back.
+        let reloaded = RideLogStore(defaults: defaults)
+        #expect(reloaded.entries.count == 3)
+        #expect(reloaded.best(for: 138)?.waitMinutes == 10)
+
+        // Correcting or deleting a ride moves the best with it.
+        reloaded.update(id: faster.entry.id, waitMinutes: 35)
+        #expect(reloaded.best(for: 138)?.waitMinutes == 30)
+        reloaded.remove(id: first.entry.id)
+        #expect(reloaded.best(for: 138)?.waitMinutes == 35)
+        reloaded.removeAll()
+        #expect(reloaded.best(for: 138) == nil)
+        #expect(RideLogStore(defaults: defaults).entries.isEmpty)
+    }
+
+    @Test func alertsThatFollowTheBestMoveWithIt() {
+        let prefs = [
+            NotificationPreference(id: 138, attractionName: "Space Mountain", thresholdMinutes: 29, followsPersonalBest: true),
+            NotificationPreference(id: 129, attractionName: "Seven Dwarfs Mine Train", thresholdMinutes: 45),
+            NotificationPreference(id: 140, attractionName: "Haunted Mansion", thresholdMinutes: 14, followsPersonalBest: true),
+        ]
+        let bests = [138: 20, 129: 10]
+        let updated = WaitTimeViewModel.followingPersonalBests(prefs) { bests[$0] }
+        // New best of 20: the alert now means 19 or less.
+        #expect(updated[0].thresholdMinutes == 19 && updated[0].followsPersonalBest == true)
+        // A fixed alert is never touched, even when a best exists.
+        #expect(updated[1] == prefs[1])
+        // Its rides were deleted: keeps its number, stops following.
+        #expect(updated[2].thresholdMinutes == 14 && updated[2].followsPersonalBest == nil)
+    }
+
+    @Test func alertsSavedBeforePersonalBestsStillLoad() throws {
+        let old = #"[{"id":138,"attractionName":"Space Mountain","thresholdMinutes":30}]"#
+        let decoded = try JSONDecoder().decode([NotificationPreference].self, from: Data(old.utf8))
+        #expect(decoded == [NotificationPreference(id: 138, attractionName: "Space Mountain", thresholdMinutes: 30)])
+        #expect(decoded.first?.followsPersonalBest == nil)
     }
 }

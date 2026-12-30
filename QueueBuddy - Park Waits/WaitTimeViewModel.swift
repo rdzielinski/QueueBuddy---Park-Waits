@@ -640,6 +640,63 @@ class WaitTimeViewModel: ObservableObject {
         saveNotificationPreferences()
     }
 
+    // MARK: - Personal-best alerts
+
+    /// True when this ride's alert is set to "beat my personal best".
+    func alertFollowsPersonalBest(for attractionId: Int) -> Bool {
+        notificationPreferences.contains { $0.id == attractionId && $0.followsPersonalBest == true }
+    }
+
+    /// Alert when the ride's wait drops below the user's best for it. The
+    /// threshold then follows the ride log (see `refreshPersonalBestAlerts`).
+    /// Returns false when there is no best to beat.
+    @discardableResult
+    func addPersonalBestAlert(for attraction: Attraction) -> Bool {
+        guard let best = RideLogStore.shared.best(for: attraction.id)?.waitMinutes,
+              let threshold = RideLogStore.alertThreshold(forBest: best) else { return false }
+        removeNotification(for: attraction.id)
+        notificationPreferences.append(NotificationPreference(
+            id: attraction.id,
+            attractionName: attraction.name,
+            thresholdMinutes: threshold,
+            followsPersonalBest: true
+        ))
+        saveNotificationPreferences()
+        return true
+    }
+
+    /// Call after the ride log changes. Moves every "beat my best" alert
+    /// to the ride's current best. If the best is gone (its rides were
+    /// deleted) or cannot be beaten, the alert keeps its number and
+    /// becomes an ordinary one.
+    func refreshPersonalBestAlerts() {
+        let updated = Self.followingPersonalBests(notificationPreferences) { id in
+            RideLogStore.shared.best(for: id)?.waitMinutes
+        }
+        guard updated != notificationPreferences else { return }
+        for (old, new) in zip(notificationPreferences, updated) where old.thresholdMinutes != new.thresholdMinutes {
+            // A new number is a new alert: start its edge state afresh.
+            NotificationDedupStore.clear(attractionId: new.id)
+        }
+        notificationPreferences = updated
+        saveNotificationPreferences()
+    }
+
+    nonisolated static func followingPersonalBests(
+        _ preferences: [NotificationPreference],
+        best: (Int) -> Int?
+    ) -> [NotificationPreference] {
+        preferences.map { pref in
+            guard pref.followsPersonalBest == true else { return pref }
+            guard let best = best(pref.id), let threshold = RideLogStore.alertThreshold(forBest: best) else {
+                return NotificationPreference(id: pref.id, attractionName: pref.attractionName,
+                                              thresholdMinutes: pref.thresholdMinutes)
+            }
+            return NotificationPreference(id: pref.id, attractionName: pref.attractionName,
+                                          thresholdMinutes: threshold, followsPersonalBest: true)
+        }
+    }
+
     func removeNotification(for attractionId: Int) {
         notificationPreferences.removeAll { $0.id == attractionId }
         // Forget the dedup edge state too so a future re-add starts fresh.

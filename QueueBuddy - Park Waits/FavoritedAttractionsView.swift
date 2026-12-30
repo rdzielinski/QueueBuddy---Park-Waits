@@ -46,6 +46,12 @@ struct FavoritedAttractionsView: View {
                         searchBar
                             .padding(.horizontal, 16)
 
+                        NavigationLink(value: RideLogRoute.bests) {
+                            PersonalBestsEntryCard()
+                        }
+                        .buttonStyle(.pressable)
+                        .padding(.horizontal, 16)
+
                         if favoritedAttractions.isEmpty {
                             emptyState
                                 .padding(.top, 40)
@@ -68,6 +74,9 @@ struct FavoritedAttractionsView: View {
             .swipeBackEnabled()
             .navigationDestination(for: Attraction.self) { attraction in
                 AttractionDetailView(attraction: attraction)
+            }
+            .navigationDestination(for: RideLogRoute.self) { _ in
+                RideLogView()
             }
         }
     }
