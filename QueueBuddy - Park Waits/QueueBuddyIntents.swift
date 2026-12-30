@@ -440,6 +440,21 @@ struct AskQueueBuddyIntent: AppIntent {
 
 // MARK: - App Shortcut surface
 
+// MARK: - Intent: next Lightning Lane
+
+/// "When's my next Lightning Lane in QueueBuddy?"
+struct NextLightningLaneIntent: AppIntent {
+    static var title: LocalizedStringResource = "Next Lightning Lane"
+    static var description = IntentDescription("Hear the next Lightning Lane return window you saved in QueueBuddy.")
+
+    @MainActor
+    func perform() async throws -> some IntentResult & ProvidesDialog & ReturnsValue<String> {
+        let now = Date()
+        let line = LightningLaneBooking.spokenSummary(LightningLaneStore.shared.active(at: now), now: now)
+        return .result(value: line, dialog: IntentDialog(stringLiteral: line))
+    }
+}
+
 struct QueueBuddyShortcuts: AppShortcutsProvider {
     static var appShortcuts: [AppShortcut] {
         AppShortcut(
@@ -476,6 +491,17 @@ struct QueueBuddyShortcuts: AppShortcutsProvider {
             ],
             shortTitle: "Longest Waits",
             systemImageName: "arrow.up.right"
+        )
+        AppShortcut(
+            intent: NextLightningLaneIntent(),
+            phrases: [
+                "When's my next Lightning Lane in \(.applicationName)?",
+                "What's my next Lightning Lane in \(.applicationName)?",
+                "My Lightning Lanes in \(.applicationName)",
+                "Next Lightning Lane in \(.applicationName)"
+            ],
+            shortTitle: "Next Lightning Lane",
+            systemImageName: "bolt.fill"
         )
         AppShortcut(
             intent: AskQueueBuddyIntent(),

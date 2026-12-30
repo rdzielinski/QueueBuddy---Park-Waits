@@ -137,6 +137,11 @@ struct SettingsView: View {
     private var notificationsSection: some View {
         Section {
             Toggle("Allow notifications", isOn: $notificationsEnabled)
+                .onChange(of: notificationsEnabled) { _, _ in
+                    // Lightning Lane reminders are scheduled ahead of
+                    // time, so they are added or pulled here.
+                    LightningLaneStore.shared.refresh()
+                }
 
             HStack {
                 Text("Default threshold")

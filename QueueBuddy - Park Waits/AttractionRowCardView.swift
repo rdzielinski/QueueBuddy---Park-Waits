@@ -8,6 +8,7 @@ struct AttractionRowCardView: View {
     var showMetaLine: Bool = true
     @EnvironmentObject var viewModel: WaitTimeViewModel
     @ObservedObject private var rideLog = RideLogStore.shared
+    @ObservedObject private var lightningLanes = LightningLaneStore.shared
 
     private var isClosed: Bool {
         attraction.is_open == false ||
@@ -42,6 +43,16 @@ struct AttractionRowCardView: View {
     private var underPersonalBest: Int? {
         guard !isClosed, case .beats(let minutes) = rideLog.standing(for: attraction) else { return nil }
         return minutes
+    }
+
+    /// The user's own Lightning Lane window for this ride, while it is
+    /// today and still to come or open.
+    private var myLightningLane: LightningLaneBooking? {
+        let now = Date()
+        guard let booking = lightningLanes.booking(forAttraction: attraction.id, at: now),
+              booking.isActive(at: now),
+              LightningLaneBooking.parkCalendar.isDate(booking.start, inSameDayAs: now) else { return nil }
+        return booking
     }
 
     private var trendDelta: Int? {
@@ -101,8 +112,11 @@ struct AttractionRowCardView: View {
                 }
                 // The personal-best flag sits on this second line so the
                 // ride name keeps its room on narrow screens.
-                if underPersonalBest != nil || (showMetaLine && !metaLine.isEmpty) {
+                if underPersonalBest != nil || myLightningLane != nil || (showMetaLine && !metaLine.isEmpty) {
                     HStack(spacing: 6) {
+                        if let myLightningLane {
+                            LightningLaneBadge(booking: myLightningLane)
+                        }
                         if underPersonalBest != nil {
                             PersonalBestBadge()
                         }

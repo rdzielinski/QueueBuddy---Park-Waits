@@ -101,6 +101,9 @@ struct ThemeParkTimesApp: App {
                     // old ride timer are carried over before any screen
                     // asks for a personal best.
                     _ = RideLogStore.shared
+                    // Drops old Lightning Lane windows and puts their
+                    // reminders back in step with the notification switch.
+                    LightningLaneStore.shared.refresh()
                     await viewModel.loadInitialData()
                     WaitTimeViewModel.scheduleNextAppRefresh()
                     viewModel.startForegroundAutoRefresh()

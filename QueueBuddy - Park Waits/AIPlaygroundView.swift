@@ -110,6 +110,7 @@ struct AIPlaygroundView: View {
                         header
                         if !hasAPIKey { missingKeyBanner }
                         parkContextPicker
+                        MyLightningLanesBoard(accent: accent)
                         myDayBoard
                         inputRow
                         if !viewModel.isAILoading && viewModel.aiConversation.isEmpty {

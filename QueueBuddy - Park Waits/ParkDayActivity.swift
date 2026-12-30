@@ -111,7 +111,14 @@ enum ParkDayActivityController {
         let byId = Dictionary(uniqueKeysWithValues: attractions.map { ($0.id, $0) })
         let nextLive = byId[next.attractionId]
 
-        let upcoming = selected.dropFirst().prefix(3).map { item -> String in
+        // The next Lightning Lane window in this park leads the list, so it
+        // is on the Lock Screen without opening the app.
+        let now = Date()
+        let lightningLane = LightningLaneStore.shared.active(at: now)
+            .first { $0.parkId == parkId && LightningLaneBooking.parkCalendar.isDate($0.start, inSameDayAs: now) }
+            .map { "LL \($0.windowText()) · \($0.attractionName.uppercased())" }
+
+        let upcoming = selected.dropFirst().prefix(lightningLane == nil ? 3 : 2).map { item -> String in
             let live = byId[item.attractionId]
             let waitText: String
             if live?.is_open == false {
@@ -131,7 +138,7 @@ enum ParkDayActivityController {
             primaryName: next.attractionName,
             primaryWait: nextLive?.wait_time,
             primaryIsOpen: nextLive?.is_open ?? true,
-            secondaryLines: Array(upcoming),
+            secondaryLines: (lightningLane.map { [$0] } ?? []) + Array(upcoming),
             updatedAt: Date()
         )
     }

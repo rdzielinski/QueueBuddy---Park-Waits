@@ -87,6 +87,11 @@ struct AttractionDetailView: View {
                     planActionRow
                         .padding(.horizontal, 16)
 
+                    if let parkId {
+                        LightningLaneRideCard(attraction: attraction, parkId: parkId, accent: accent)
+                            .padding(.horizontal, 16)
+                    }
+
                     RideLogCard(attraction: attraction, accent: accent)
                         .padding(.horizontal, 16)
 

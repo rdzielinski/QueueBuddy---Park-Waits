@@ -18,6 +18,7 @@ extension WaitTimeViewModel {
     ///   * `back`  — ride returned to OPERATING after being down
     ///   * `ll`    — Lightning Lane / virtual queue became AVAILABLE again
     func checkAndSendAttractionNotifications() async {
+        await checkLightningLaneRides()
         for preference in notificationPreferences {
             guard let attraction = attractionsByPark.values
                 .flatMap({ $0 })
@@ -26,6 +27,25 @@ extension WaitTimeViewModel {
             await fireWaitThresholdAlert(for: attraction, preference: preference)
             await fireStatusAlert(for: attraction)
             await fireLightningLaneAlert(for: attraction)
+        }
+    }
+
+    /// A ride the user holds a Lightning Lane for has gone down: say so
+    /// once, from an hour before the window opens until it ends.
+    func checkLightningLaneRides(now: Date = Date()) async {
+        let active = LightningLaneStore.shared.active(at: now)
+        guard !active.isEmpty else { return }
+        let down = Set(LightningLaneReminders.windowsWithRideDown(
+            active, attractionsByPark: attractionsByPark, now: now
+        ).map(\.id))
+        for booking in active {
+            // Fires once when the ride goes down, and again only if it
+            // comes back and goes down a second time.
+            let key = LightningLaneReminders.downKey(for: booking.id)
+            if NotificationDedupStore.shouldFire(key: key, isActive: down.contains(booking.id)) {
+                let notice = LightningLaneReminders.downNotice(for: booking)
+                await postNotification(title: notice.title, body: notice.body, identifier: key)
+            }
         }
     }
 

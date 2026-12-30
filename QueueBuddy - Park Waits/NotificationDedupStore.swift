@@ -66,6 +66,13 @@ enum NotificationDedupStore {
         persist(dict)
     }
 
+    /// Forget one generic key, e.g. when the thing it tracked is deleted.
+    static func clear(key: String) {
+        var dict = currentMap()
+        guard dict.removeValue(forKey: key) != nil else { return }
+        persist(dict)
+    }
+
     // MARK: - Private
 
     private static func currentMap() -> [String: Bool] {
